@@ -1,0 +1,32 @@
+name: HXEdit
+options:
+  bundleIdPrefix: com.rachok
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  HXEditUI:
+    path: ../HXEditUI
+targets:
+  HXEdit:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - path: HXAssets
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: HXEditUI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rachok.hxedit
+        TARGETED_DEVICE_FAMILY: "2"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UIRequiresFullScreen: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIStatusBarHidden: YES
+        INFOPLIST_KEY_CFBundleDisplayName: HX Edit
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"

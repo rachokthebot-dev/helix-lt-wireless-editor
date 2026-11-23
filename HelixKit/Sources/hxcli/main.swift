@@ -1,0 +1,182 @@
+// hxcli - Helix client for development on macOS.
+//
+//   hxcli [-v] setlists                   setlist table
+//   hxcli [-v] presets <setlist>          preset names of one setlist (0-7)
+//   hxcli [-v] all                        every setlist's preset names
+//   hxcli [-v] current                    loaded preset and its blocks
+//   hxcli [-v] preset <setlist> <slot>    a stored preset's blocks, without loading it
+//   hxcli [-v] select <setlist> <slot>    load a preset
+//   hxcli [-v] set <block> <param> <value>   change a parameter in the edit buffer (not saved)
+//   hxcli [-v] paramtest <setlist> <slot> load a preset, nudge one parameter and the block's bypass, verify, restore
+//
+// -v traces every frame. Quit HX Edit first: it holds interface 0.
+// Nothing here saves to the device's flash.
+
+import Foundation
+import HelixKit
+import HelixUSB
+
+var args = Array(CommandLine.arguments.dropFirst())
+let verbose = args.first == "-v"
+if verbose { args.removeFirst() }
+
+/// Set once the session is open, so every exit path can close it: leaving
+/// without the closing HELLO makes the next session time out.
+var openSession: HelixSession?
+
+func usage() -> Never {
+    openSession?.close()
+    FileHandle.standardError.write("""
+    usage: hxcli [-v] setlists | presets <setlist> | all | current | preset <setlist> <slot>
+                      | select <setlist> <slot> | set <block> <param> <value> | paramtest <setlist> <slot>
+
+    """.data(using: .utf8)!)
+    exit(2)
+}
+
+func int(_ i: Int) -> Int {
+    guard args.count > i, let n = Int(args[i]) else { usage() }
+    return n
+}
+
+let models = ModelTable.load()
+
+func describe(_ v: MPValue) -> String {
+    switch v {
+    case let .float(f): return String(format: "%.3f", f)
+    case let .bool(b): return b ? "on" : "off"
+    default: return v.intValue.map(String.init) ?? "\(v)"
+    }
+}
+
+func printBlocks(_ doc: PresetDocument) {
+    let code: [PresetDocument.Kind: String] = [.input: "I", .output: "O", .split: "S", .join: "J", .block: "B", .empty: "."]
+    print("  slots: " + doc.slots.map { code[$0.kind] ?? "?" }.joined())
+    for s in doc.blocks {
+        let entry = s.model.flatMap { models?[$0] }
+        let name = entry?.symbol ?? "model \(s.model!)"
+        print(String(format: "  block %2d  dsp%d  %@%@", s.number, s.dsp + 1, name, s.enabled ? "" : "  (bypassed)"))
+        let params = s.values.enumerated().map { i, v in
+            let pname = entry.flatMap { i < $0.parameters.count ? $0.parameters[i] : nil } ?? "p\(i)"
+            return "\(i):\(pname)=\(describe(v))"
+        }
+        print("            " + params.joined(separator: " "))
+    }
+}
+
+let pipe: LibUSBPipe
+let session: HelixSession
+do {
+    pipe = try LibUSBPipe()
+    print(String(format: "connected to 0e41:%04x", pipe.productID))
+    session = try HelixSession(pipe: pipe)
+    openSession = session
+    if verbose { session.trace = { print("  ", $0) } }
+} catch {
+    FileHandle.standardError.write("error: \(error)\n".data(using: .utf8)!)
+    exit(1)
+}
+
+func run() throws {
+    switch args.first {
+    case "setlists":
+        for s in try session.setlists() { print("\(s.index)  \(s.name)") }
+
+    case "presets":
+        for p in try session.presets(setlist: int(1)) { print("  \(HelixDevice.label(p.slot))  \(p.name)") }
+
+    case "all":
+        for s in try session.setlists() {
+            print("\n[\(s.index)] \(s.name)")
+            for p in try session.presets(setlist: s.index) { print("  \(HelixDevice.label(p.slot))  \(p.name)") }
+        }
+
+    case "current":
+        let info = try session.presetInfo()
+        print("setlist \(info.setlist)  \(HelixDevice.label(info.slot))  \(info.name)")
+        printBlocks(try session.readCurrentPreset())
+
+    case "preset":
+        let (s, p) = (int(1), int(2))
+        guard let doc = try session.readPreset(setlist: s, slot: p) else { print("empty slot"); return }
+        printBlocks(doc)
+
+    case "select":
+        try session.selectPreset(setlist: int(1), slot: int(2))
+        let info = try session.presetInfo()
+        print("loaded setlist \(info.setlist)  \(HelixDevice.label(info.slot))  \(info.name)")
+
+    case "set":
+        guard args.count == 4, let v = Double(args[3]) else { usage() }
+        try session.setParam(block: int(1), index: int(2), value: .float(v))
+        print("set block \(args[1]) param \(args[2]) = \(v)")
+
+    case "paramtest":
+        try paramTest(setlist: int(1), slot: int(2))
+
+    default:
+        usage()
+    }
+}
+
+/// Loads a preset, changes one float parameter of its first block in the edit
+/// buffer, reads it back, restores it, and goes back to the preset that was
+/// loaded before. Nothing is saved.
+func paramTest(setlist: Int, slot: Int) throws {
+    let original = try session.presetInfo()
+    print("currently loaded: setlist \(original.setlist) \(HelixDevice.label(original.slot)) \(original.name)")
+    defer {
+        do {
+            try session.selectPreset(setlist: original.setlist, slot: original.slot)
+            print("restored the original preset")
+        } catch {
+            print("could not reload the original preset: \(error)")
+        }
+    }
+
+    try session.selectPreset(setlist: setlist, slot: slot)
+    let info = try session.presetInfo()
+    print("loaded test preset: setlist \(info.setlist) \(HelixDevice.label(info.slot)) \(info.name)")
+
+    let doc = try session.readCurrentPreset()
+    guard let (block, index, old) = doc.blocks.lazy.compactMap({ b -> (PresetDocument.Slot, Int, Double)? in
+        guard let i = b.values.firstIndex(where: { if case .float = $0 { return true } else { return false } }),
+              let v = b.values[i].doubleValue else { return nil }
+        return (b, i, v)
+    }).first else {
+        print("no block with a float parameter in this preset; nothing changed")
+        return
+    }
+    let name = block.model.flatMap { models?[$0]?.symbol } ?? "model \(block.model ?? -1)"
+    let new = old < 0.5 ? old + 0.1 : old - 0.1
+    print(String(format: "block %d (%@) param %d: %.4f -> %.4f", block.number, name, index, old, new))
+
+    func readBack() throws -> Double? {
+        try session.readCurrentPreset().slots[block.number].values[index].doubleValue
+    }
+
+    try session.setParam(block: block.number, index: index, value: .float(new))
+    let after = try readBack() ?? .nan
+    print(String(format: "  read back after set:     %.4f  %@", after, abs(after - new) < 1e-4 ? "OK" : "MISMATCH"))
+
+    try session.setParam(block: block.number, index: index, value: .float(old))
+    let restored = try readBack() ?? .nan
+    print(String(format: "  read back after restore: %.4f  %@", restored, abs(restored - old) < 1e-4 ? "OK" : "MISMATCH"))
+
+    let wasOn = block.enabled
+    try session.setEnabled(block: block.number, !wasOn)
+    let flipped = try session.readCurrentPreset().slots[block.number].enabled
+    print("  bypass \(wasOn ? "on->off" : "off->on"): read back \(flipped ? "on" : "off")  \(flipped == !wasOn ? "OK" : "MISMATCH")")
+    try session.setEnabled(block: block.number, wasOn)
+    let back = try session.readCurrentPreset().slots[block.number].enabled
+    print("  bypass restored: read back \(back ? "on" : "off")  \(back == wasOn ? "OK" : "MISMATCH")")
+}
+
+do {
+    try run()
+    session.close()
+} catch {
+    session.close()
+    FileHandle.standardError.write("error: \(error)\n".data(using: .utf8)!)
+    exit(1)
+}
