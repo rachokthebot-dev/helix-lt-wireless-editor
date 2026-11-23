@@ -17,6 +17,9 @@ public struct Block: Identifiable, Equatable {
     /// its parameter ids in the order the device indexes them.
     public var deviceSlot: Int? = nil
     public var deviceParamIDs: [String] = []
+    /// The `Helix.sym` symbol and paired cab model of a device block.
+    public var deviceSymbol: String? = nil
+    public var devicePairedModel: Int? = nil
 }
 
 /// Input/split/join/output state of one DSP.
@@ -36,6 +39,8 @@ public struct Tone: Equatable {
     public var routing: [Routing]       // index = dsp
     public var snapshot: Int
     public var tempo: Double
+    /// Snapshot names from the device; empty shows "SNAPSHOT n" for each of 8.
+    public var snapshotNames: [String] = []
 
     public func blocks(dsp: Int, path: Int) -> [Block] {
         blocks.filter { $0.dsp == dsp && $0.path == path }

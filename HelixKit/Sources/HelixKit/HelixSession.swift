@@ -75,6 +75,12 @@ public enum Op {
     public static let presetInfo = 23
     public static let setParam = 30
     public static let setEnabled = 41
+    // From TonePush's PROTOCOL.md and hx-usb/src/commands.rs.
+    public static let emptySlot = 16
+    public static let setModel = 40
+    public static let saveToSlot = 71
+    public static let selectBlock = 78
+    public static let selectSnapshot = 88
 }
 
 public enum Key {
@@ -82,6 +88,9 @@ public enum Key {
     public static let event = 105, eventArgs = 106
     public static let setlist = 107, presetIndex = 108, name = 109, errorCode = 111
     public static let block = 98, commit = 29, path = 26, paramIndex = 28, value = 119, enabled = 59
+    public static let snapshot = 92
+    /// Inside opcode 40's args: key 100 is the model descriptor (not the opcode).
+    public static let modelRef = 100, paired = 23, model = 25, pairedModel = 26
 }
 
 public final class HelixSession {
@@ -227,6 +236,54 @@ public final class HelixSession {
     /// Turns a block on or off in the edit buffer (not saved).
     public func setEnabled(block: Int, _ enabled: Bool) throws {
         _ = try request(.data, Op.setEnabled, mpMap([Key.block: .int(Int64(block)), Key.enabled: .bool(enabled)]))
+    }
+
+    /// Moves the editing cursor to a block; the front panel follows. The device
+    /// ignores model changes to a block that is not selected.
+    public func selectBlock(_ block: Int) throws {
+        try commandDeferred(.data, Op.selectBlock, mpMap([Key.block: .int(Int64(block)), Key.path: 0]))
+    }
+
+    /// Replaces a block's model, with its default parameters (edit buffer, not saved).
+    /// `model` and `pairedCab` are `Helix.sym` indices; a paired cab makes an amp+cab block.
+    public func setModel(block: Int, model: Int, pairedCab: Int? = nil) throws {
+        try selectBlock(block)
+        try commandDeferred(.data, Op.setModel, mpMap([
+            Key.block: .int(Int64(block)),
+            Key.modelRef: mpMap([
+                Key.paired: .bool(pairedCab != nil),
+                Key.model: .int(Int64(model)),
+                Key.pairedModel: .int(Int64(pairedCab ?? -1)),
+            ]),
+        ]))
+    }
+
+    /// Switches the loaded preset to a snapshot, zero-based.
+    public func selectSnapshot(_ index: Int) throws {
+        guard index >= 0 else { throw HelixError.protocolError("snapshot \(index)") }
+        try commandDeferred(.data, Op.selectSnapshot, mpMap([Key.snapshot: .int(Int64(index))]))
+    }
+
+    /// Writes the edit buffer into a preset slot under a name. This is the one
+    /// call here that changes the device's flash.
+    public func savePreset(setlist: Int, slot: Int, name: String) throws {
+        try checkSetlist(setlist)
+        try checkSlot(slot)
+        try commandDeferred(.data, Op.saveToSlot, mpMap([
+            Key.setlist: .int(Int64(setlist)), Key.presetIndex: .int(Int64(slot)), Key.name: .string(name),
+        ]))
+        // TonePush waits for the flash write before the next save.
+        Thread.sleep(forTimeInterval: 0.75)
+    }
+
+    /// Empties a stored preset slot (flash); it lists as "New Preset" again.
+    public func emptyPresetSlot(setlist: Int, slot: Int) throws {
+        try checkSetlist(setlist)
+        try checkSlot(slot)
+        try commandDeferred(.data, Op.emptySlot, mpMap([
+            Key.setlist: .int(Int64(setlist)), Key.presetIndex: .int(Int64(slot)),
+        ]))
+        Thread.sleep(forTimeInterval: 0.75)
     }
 
     /// Notifications the device has pushed since the last poll, as (event, args).

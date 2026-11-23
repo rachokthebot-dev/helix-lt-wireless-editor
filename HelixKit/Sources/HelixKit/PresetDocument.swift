@@ -28,6 +28,22 @@ public struct PresetDocument {
     public let tone: MPValue
     public let slots: [Slot]
 
+    /// Snapshot names in order (tone key 10, its key 10, each name at key 4).
+    public var snapshotNames: [String] {
+        guard case let .array(entries)? = tone[10]?[10] else { return [] }
+        return entries.map { $0[4]?.stringValue ?? "" }
+    }
+
+    /// Active snapshot, zero-based (tone key 10, its key 6; TonePush, checked on an LT).
+    public var activeSnapshot: Int { tone[10]?[6]?.intValue ?? 0 }
+
+    /// Tempo of the active snapshot, falling back to the preset's (tone key 5, its key 16).
+    public var tempo: Double {
+        if case let .array(entries)? = tone[10]?[10], entries.indices.contains(activeSnapshot),
+           let t = entries[activeSnapshot][5]?.doubleValue { return t }
+        return tone[5]?[16]?.doubleValue ?? 120
+    }
+
     public init(_ blob: [UInt8]) throws {
         var r = MsgPackReader(blob)
         guard (try r.read()).stringValue == Self.magic else {
@@ -85,4 +101,7 @@ public struct ModelTable {
     }
 
     public subscript(model: Int) -> Entry? { entries.indices.contains(model) ? entries[model] : nil }
+
+    /// Model number of a symbol, e.g. 100 for "HD2_DistMinotaurMono".
+    public func model(symbol: String) -> Int? { entries.firstIndex { $0.symbol == symbol } }
 }

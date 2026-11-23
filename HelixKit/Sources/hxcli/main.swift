@@ -8,9 +8,12 @@
 //   hxcli [-v] select <setlist> <slot>    load a preset
 //   hxcli [-v] set <block> <param> <value>   change a parameter in the edit buffer (not saved)
 //   hxcli [-v] paramtest <setlist> <slot> load a preset, nudge one parameter and the block's bypass, verify, restore
+//   hxcli [-v] snapshot <n>               switch the loaded preset to snapshot n (0-based)
+//   hxcli [-v] dump                       the loaded preset's tone map outside the slot arrays
+//   hxcli [-v] savetest <setlist> <slot>  on an EMPTY slot: set a model, save, verify, empty the slot again
 //
 // -v traces every frame. Quit HX Edit first: it holds interface 0.
-// Nothing here saves to the device's flash.
+// Only savetest writes to the device's flash, and only to a slot that reads as empty.
 
 import Foundation
 import HelixKit
@@ -29,6 +32,7 @@ func usage() -> Never {
     FileHandle.standardError.write("""
     usage: hxcli [-v] setlists | presets <setlist> | all | current | preset <setlist> <slot>
                       | select <setlist> <slot> | set <block> <param> <value> | paramtest <setlist> <slot>
+                      | snapshot <n> | dump | savetest <setlist> <slot>
 
     """.data(using: .utf8)!)
     exit(2)
@@ -64,6 +68,24 @@ func printBlocks(_ doc: PresetDocument) {
     }
 }
 
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+func compact(_ v: MPValue, depth: Int) -> String {
+    switch v {
+    case let .array(a):
+        if depth == 0 { return "[\(a.count) items]" }
+        return "[" + a.map { compact($0, depth: depth - 1) }.joined(separator: ", ") + "]"
+    case let .map(m):
+        if depth == 0 { return "{\(m.count) keys}" }
+        return "{" + m.map { "\($0.0.intValue ?? -1): \(compact($0.1, depth: depth - 1))" }.joined(separator: ", ") + "}"
+    case .str: return "\"\(v.stringValue ?? "")\""
+    case let .bin(b): return "bin(\(b.count))"
+    default: return describe(v)
+    }
+}
+
 let pipe: LibUSBPipe
 let session: HelixSession
 do {
@@ -94,7 +116,9 @@ func run() throws {
     case "current":
         let info = try session.presetInfo()
         print("setlist \(info.setlist)  \(HelixDevice.label(info.slot))  \(info.name)")
-        printBlocks(try session.readCurrentPreset())
+        let doc = try session.readCurrentPreset()
+        print("snapshot \(doc.activeSnapshot + 1) of \(doc.snapshotNames.joined(separator: " | "))  tempo \(doc.tempo)")
+        printBlocks(doc)
 
     case "preset":
         let (s, p) = (int(1), int(2))
@@ -110,6 +134,22 @@ func run() throws {
         guard args.count == 4, let v = Double(args[3]) else { usage() }
         try session.setParam(block: int(1), index: int(2), value: .float(v))
         print("set block \(args[1]) param \(args[2]) = \(v)")
+
+    case "snapshot":
+        try session.selectSnapshot(int(1))
+        let doc = try session.readCurrentPreset()
+        print("active snapshot \(doc.activeSnapshot + 1) \(doc.snapshotNames[safe: doc.activeSnapshot] ?? "")  tempo \(doc.tempo)")
+
+    case "savetest":
+        try saveTest(setlist: int(1), slot: int(2))
+
+    case "dump":
+        // Compact view of the loaded preset's tone map outside the slot arrays.
+        let doc = try session.readCurrentPreset()
+        guard case let .map(pairs) = doc.tone else { return }
+        for (k, v) in pairs where k.intValue.map({ $0 > 1 }) ?? true {
+            print("\(k.intValue ?? -1): \(compact(v, depth: 3))")
+        }
 
     case "paramtest":
         try paramTest(setlist: int(1), slot: int(2))
@@ -170,6 +210,45 @@ func paramTest(setlist: Int, slot: Int) throws {
     try session.setEnabled(block: block.number, wasOn)
     let back = try session.readCurrentPreset().slots[block.number].enabled
     print("  bypass restored: read back \(back ? "on" : "off")  \(back == wasOn ? "OK" : "MISMATCH")")
+}
+
+/// Exercises model change and save on a slot that must be empty: loads it,
+/// puts a Minotaur into path A's first slot, saves it as "HXTEST", checks the
+/// stored copy, then empties the slot again and reloads the original preset.
+func saveTest(setlist: Int, slot: Int) throws {
+    guard try session.readPreset(setlist: setlist, slot: slot) == nil else {
+        print("setlist \(setlist) slot \(HelixDevice.label(slot)) is not empty; refusing to write to it")
+        return
+    }
+    let original = try session.presetInfo()
+    print("currently loaded: setlist \(original.setlist) \(HelixDevice.label(original.slot)) \(original.name)")
+    defer {
+        do {
+            try session.selectPreset(setlist: original.setlist, slot: original.slot)
+            print("restored the original preset")
+        } catch {
+            print("could not reload the original preset: \(error)")
+        }
+    }
+
+    try session.selectPreset(setlist: setlist, slot: slot)
+    let before = try session.readCurrentPreset()
+    print("loaded empty slot; slots: \(before.slots.map { "\($0.kind.rawValue)" }.joined(separator: ","))")
+
+    let block = 1, model = 100 // DSP 1 path A position 1; HD2_DistMinotaurMono
+    try session.setModel(block: block, model: model)
+    let after = try session.readCurrentPreset().slots[block]
+    print("set model: slot \(block) kind \(after.kind) model \(after.model ?? -1) values \(after.values.map(describe))  \(after.model == model ? "OK" : "MISMATCH")")
+
+    try session.savePreset(setlist: setlist, slot: slot, name: "HXTEST")
+    let stored = try session.readPreset(setlist: setlist, slot: slot)
+    let name = try session.presets(setlist: setlist)[slot].name
+    print("saved: stored model \(stored?.slots[block].model ?? -1), name \"\(name)\"  \(stored?.slots[block].model == model && name == "HXTEST" ? "OK" : "MISMATCH")")
+
+    try session.emptyPresetSlot(setlist: setlist, slot: slot)
+    let gone = try session.readPreset(setlist: setlist, slot: slot)
+    let name2 = try session.presets(setlist: setlist)[slot].name
+    print("emptied: slot \(gone == nil ? "empty" : "NOT EMPTY"), name \"\(name2)\"  \(gone == nil && name2 == "New Preset" ? "OK" : "MISMATCH")")
 }
 
 do {

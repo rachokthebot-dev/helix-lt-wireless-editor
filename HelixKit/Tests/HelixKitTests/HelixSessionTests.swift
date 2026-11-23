@@ -94,6 +94,19 @@ struct PresetDocumentTests {
         #expect(b.values == [.float(0.25), .bool(true)])
     }
 
+    @Test func readsSnapshotsAndTempo() throws {
+        // Shape read off a Helix LT preset: tone[10] = {6: active, 10: [{4: name, 5: tempo}, ...]}.
+        let snaps = MPValue.array([mpMap([4: .string("Clean"), 5: .float(120)]),
+                                   mpMap([4: .string("Lead"), 5: .float(148.5)])])
+        let tone = mpMap([0: mpMap([22: .array([])]), 5: mpMap([16: .float(100)]), 10: mpMap([6: 1, 10: snaps])])
+        let blob = MsgPackWriter.encode(.string("l6-helix")) + MsgPackWriter.encode(.bin([0, 0, 0, 0]))
+            + MsgPackWriter.encode(tone)
+        let doc = try PresetDocument(blob)
+        #expect(doc.snapshotNames == ["Clean", "Lead"])
+        #expect(doc.activeSnapshot == 1)
+        #expect(doc.tempo == 148.5)
+    }
+
     @Test func rejectsMissingMagic() {
         #expect(throws: HelixError.self) { try PresetDocument(MsgPackWriter.encode(.string("nope"))) }
     }

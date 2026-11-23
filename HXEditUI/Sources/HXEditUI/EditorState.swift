@@ -4,7 +4,7 @@ import Observation
 /// Everything the editor window shows: a demo tone and mock setlist until a
 /// device is attached with `connect(_:)`, then the device's own state, with
 /// edits forwarded to it.
-@Observable
+@MainActor @Observable
 public final class EditorState {
     public enum LibrarianTab { case presets, irs, favorites }
     public enum InspectorTab { case edit, assign }
@@ -19,6 +19,9 @@ public final class EditorState {
     public internal(set) var link: DeviceLink?
     /// Last failed device call, for display.
     public var deviceError: String?
+    /// Device calls in flight; the poller does not reload over them.
+    @ObservationIgnored public internal(set) var busy = 0
+    @ObservationIgnored var poller: Task<Void, Never>?
     public var presetNames: [String]
     public var selectedPreset: Int
     public var tone: Tone
@@ -58,9 +61,13 @@ public final class EditorState {
             selectedPreset = index
             return
         }
+        let setlist = setlistIndex
+        selectedPreset = index
         device("Load preset") { link in
-            try link.session.selectPreset(setlist: setlistIndex, slot: index)
-            try reloadTone(info: try link.session.presetInfo())
+            self.apply(try await link.run { s in
+                try s.selectPreset(setlist: setlist, slot: index)
+                return try Self.load(s, withSetlist: false)
+            })
         }
     }
 
@@ -71,7 +78,7 @@ public final class EditorState {
         guard let slot = block.deviceSlot, let index = block.deviceParamIDs.firstIndex(of: id) else { return }
         let isBool = catalog.paramDefs(for: block.modelID).first { $0.id == id }?.isBool ?? false
         device("Set \(id)") { link in
-            try link.session.setParam(block: slot, index: index, value: isBool ? .bool(value >= 0.5) : .float(value))
+            try await link.setParam(block: slot, index: index, value: isBool ? .bool(value >= 0.5) : .float(value))
         }
     }
 
@@ -80,20 +87,56 @@ public final class EditorState {
         tone.blocks[i].enabled.toggle()
         let block = tone.blocks[i]
         guard let slot = block.deviceSlot else { return }
-        device("Bypass") { link in try link.session.setEnabled(block: slot, block.enabled) }
+        let enabled = block.enabled
+        device("Bypass") { link in try await link.run { s in try s.setEnabled(block: slot, enabled) } }
     }
 
     public func setModel(_ model: Catalog.Model) {
         guard let i = tone.blocks.firstIndex(where: { $0.id == selectedBlockID }) else { return }
-        if tone.blocks[i].deviceSlot != nil {
-            // The model-change opcode is not decoded yet; keep the UI matching the device.
-            deviceError = "Changing a block's model on the device is not supported yet"
+        let block = tone.blocks[i]
+        if let slot = block.deviceSlot, let link {
+            guard let number = link.models.model(catalogID: model.id, replacing: block.deviceSymbol) else {
+                deviceError = "No device model for \(model.id)"
+                return
+            }
+            // An amp keeps the cab it was paired with; anything else stands alone.
+            let cab = model.id.hasPrefix("HD2_Amp") ? block.devicePairedModel : nil
+            device("Change model") { link in
+                self.apply(try await link.run { s in
+                    try s.setModel(block: slot, model: number, pairedCab: cab)
+                    return try Self.load(s, withSetlist: false)
+                })
+            }
             return
         }
         tone.blocks[i].modelID = model.id
         tone.blocks[i].hasCab = false
         tone.blocks[i].params = Dictionary(catalog.paramDefs(for: model.id).map { ($0.id, $0.defaultValue) },
                                            uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Switches snapshot (on the device, when attached). Snapshots change
+    /// bypass states and parameters, so the tone is re-read afterwards.
+    public func selectSnapshot(_ index: Int) {
+        tone.snapshot = index
+        device("Snapshot") { link in
+            self.apply(try await link.run { s in
+                try s.selectSnapshot(index)
+                return try Self.load(s, withSetlist: false)
+            })
+        }
+    }
+
+    /// Saves the edit buffer over the loaded preset's slot, under its current name.
+    public func savePreset() {
+        let (setlist, slot, name) = (setlistIndex, selectedPreset, tone.name)
+        device("Save") { link in
+            let names = try await link.run { s in
+                try s.savePreset(setlist: setlist, slot: slot, name: name)
+                return try s.presets(setlist: setlist).map(\.name)
+            }
+            self.presetNames = names
+        }
     }
 
     // Names visible in the Pilot's Guide screenshot; the rest are placeholders

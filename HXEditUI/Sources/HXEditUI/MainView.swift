@@ -83,19 +83,32 @@ struct TopBar: View {
                     .font(HX.roboto(15))
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                AssetImage(image: state.assets.sprite(66, frame: 0, of: 4))
-                    .padding(.trailing, 8)
+                HXMenu {
+                    Button("Save Preset") { state.savePreset() }
+                        .keyboardShortcut("s")
+                        .disabled(state.link == nil)
+                } label: {
+                    AssetImage(image: state.assets.sprite(66, frame: 0, of: 4))
+                }
+                .padding(.trailing, 8)
             }
             .foregroundStyle(HX.text)
             .frame(width: 232, height: 29)
             .background(HX.control, in: RoundedRectangle(cornerRadius: 3))
 
             // Snapshot Popup (sspu)
-            HStack(spacing: 8) {
-                AssetImage(image: state.assets.sprite(12, frame: state.tone.snapshot, of: 8))
-                Text("SNAPSHOT \(state.tone.snapshot + 1)")
-                    .font(HX.roboto(12))
-                Spacer()
+            HXMenu {
+                ForEach(0..<8, id: \.self) { i in
+                    Button(snapshotName(i)) { state.selectSnapshot(i) }
+                        .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    AssetImage(image: state.assets.sprite(12, frame: state.tone.snapshot, of: 8))
+                    Text(snapshotName(state.tone.snapshot))
+                        .font(HX.roboto(12))
+                    Spacer()
+                }
             }
             .foregroundStyle(HX.text)
             .padding(.leading, 6)
@@ -118,6 +131,12 @@ struct TopBar: View {
                 .padding(.trailing, 10)
         }
         .padding(.leading, 10)
+    }
+
+    /// HX Edit shows snapshot names upper-cased; a demo tone has none.
+    private func snapshotName(_ i: Int) -> String {
+        let names = state.tone.snapshotNames
+        return names.indices.contains(i) ? names[i].uppercased() : "SNAPSHOT \(i + 1)"
     }
 
     private func barButton(image: Int, frames: Int = 1, width: CGFloat) -> some View {

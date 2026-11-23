@@ -103,3 +103,19 @@ struct HXScroll<Content: View>: View {
         }
     }
 }
+
+/// A Menu that also renders under ImageRenderer, which draws a placeholder
+/// for menus: the preview harness gets the label alone.
+struct HXMenu<Label: View, Items: View>: View {
+    @ViewBuilder let items: Items
+    @ViewBuilder let label: Label
+    @Environment(\.hxStaticRender) private var staticRender
+
+    var body: some View {
+        if staticRender {
+            label
+        } else {
+            Menu { items } label: { label }.menuIndicator(.hidden)
+        }
+    }
+}
