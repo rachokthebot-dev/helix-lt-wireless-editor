@@ -99,6 +99,9 @@ struct HXScroll<Content: View>: View {
             ScrollViewReader { proxy in
                 ScrollView { content }
                     .onAppear { if let focus { proxy.scrollTo(focus, anchor: .center) } }
+                    // A selection made elsewhere (the device loading a preset) is
+                    // brought into view; a row already visible does not move.
+                    .onChange(of: focus) { _, f in if let f { withAnimation { proxy.scrollTo(f) } } }
             }
         }
     }

@@ -21,6 +21,10 @@ struct SignalFlowView: View {
                     BlockView(block: block, selected: block.id == state.selectedBlockID)
                         .position(x: g.slotX(Double(block.position)), y: g.rowY(block.dsp, block.path))
                         .onTapGesture { state.selectedBlockID = block.id }
+                        .accessibilityElement()
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("block-\(block.dsp)-\(block.path)-\(block.position)")
+                        .accessibilityValue(block.modelID)
                 }
             }
         }

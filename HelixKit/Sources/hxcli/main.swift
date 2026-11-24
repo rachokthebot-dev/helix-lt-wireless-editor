@@ -1,6 +1,6 @@
 // hxcli - Helix client for development on macOS.
 //
-//   hxcli [-v] setlists                   setlist table
+//   hxcli [-v] [--relay] setlists                   setlist table
 //   hxcli [-v] presets <setlist>          preset names of one setlist (0-7)
 //   hxcli [-v] all                        every setlist's preset names
 //   hxcli [-v] current                    loaded preset and its blocks
@@ -12,7 +12,7 @@
 //   hxcli [-v] dump                       the loaded preset's tone map outside the slot arrays
 //   hxcli [-v] savetest <setlist> <slot>  on an EMPTY slot: set a model, save, verify, empty the slot again
 //
-// -v traces every frame. Quit HX Edit first: it holds interface 0.
+// --relay talks to hxrelay over TCP instead of USB. -v traces every frame. Quit HX Edit first: it holds interface 0.
 // Only savetest writes to the device's flash, and only to a slot that reads as empty.
 
 import Foundation
@@ -22,6 +22,8 @@ import HelixUSB
 var args = Array(CommandLine.arguments.dropFirst())
 let verbose = args.first == "-v"
 if verbose { args.removeFirst() }
+let viaRelay = args.first == "--relay"
+if viaRelay { args.removeFirst() }
 
 /// Set once the session is open, so every exit path can close it: leaving
 /// without the closing HELLO makes the next session time out.
@@ -86,11 +88,17 @@ func compact(_ v: MPValue, depth: Int) -> String {
     }
 }
 
-let pipe: LibUSBPipe
+let pipe: BulkPipe
 let session: HelixSession
 do {
-    pipe = try LibUSBPipe()
-    print(String(format: "connected to 0e41:%04x", pipe.productID))
+    if viaRelay {
+        pipe = try TCPPipe()
+        print("connected to hxrelay")
+    } else {
+        let usb = try LibUSBPipe()
+        print(String(format: "connected to 0e41:%04x", usb.productID))
+        pipe = usb
+    }
     session = try HelixSession(pipe: pipe)
     openSession = session
     if verbose { session.trace = { print("  ", $0) } }

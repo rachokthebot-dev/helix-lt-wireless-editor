@@ -90,6 +90,7 @@ struct TopBar: View {
                 } label: {
                     AssetImage(image: state.assets.sprite(66, frame: 0, of: 4))
                 }
+                .accessibilityIdentifier("presetMenu")
                 .padding(.trailing, 8)
             }
             .foregroundStyle(HX.text)
@@ -110,6 +111,7 @@ struct TopBar: View {
                     Spacer()
                 }
             }
+            .accessibilityIdentifier("snapshotMenu")
             .foregroundStyle(HX.text)
             .padding(.leading, 6)
             .frame(width: 172, height: 29)
@@ -178,6 +180,7 @@ struct StatusBar: View {
                         .font(HX.condensed(12))
                         .foregroundStyle(.red)
                         .lineLimit(1)
+                        .accessibilityIdentifier("deviceError")
                 }
             }
         }

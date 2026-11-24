@@ -6,6 +6,8 @@ options:
 packages:
   HXEditUI:
     path: ../HXEditUI
+  HelixKit:
+    path: ../HelixKit
 targets:
   HXEdit:
     type: application
@@ -17,6 +19,8 @@ targets:
         buildPhase: resources
     dependencies:
       - package: HXEditUI
+      - package: HelixKit
+        product: HelixKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rachok.hxedit
@@ -30,3 +34,23 @@ targets:
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
+  HXEditUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    dependencies:
+      - target: HXEdit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "2"
+        SWIFT_VERSION: "5.9"
+schemes:
+  HXEdit:
+    build:
+      targets:
+        HXEdit: all
+    test:
+      targets:
+        - HXEditUITests

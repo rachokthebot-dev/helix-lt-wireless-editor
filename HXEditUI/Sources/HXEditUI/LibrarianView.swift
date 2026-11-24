@@ -104,6 +104,8 @@ struct LibrarianView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("preset-\(i)")
+        .accessibilityValue(selected ? "selected" : "")
     }
 
     private func headerButtons(_ titles: [String], color: Color, dimmed: String? = nil) -> some View {

@@ -168,6 +168,8 @@ struct ParamView: View {
                     AssetImage(image: state.assets.sprite(14, frame: block?.enabled == false ? 0 : 1, of: 2))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("bypass")
+                .accessibilityValue(block?.enabled == false ? "off" : "on")
                 .padding(.trailing, 4)
             }
             .padding(.leading, 5)
