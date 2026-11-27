@@ -39,14 +39,15 @@ function blockAttrs(model, role) {
   if (role === "amp+cab") type = 3;
   else if (role === "cab") type = 2;
   else if (type === undefined) type = /^HD2_(Amp|Preamp)/.test(sym) ? 1 : /^HD2_Cab/.test(sym) ? 2 : /(Delay|Reverb|DL4)/.test(sym) ? 7 : 0;
-  const a = { "@model": b, "@type": type, "@stereo": sym.endsWith("Stereo"), "@no_snapshot_bypass": known["@no_snapshot_bypass"] ?? false };
+  const a = { "@model": b, "@type": type, "@no_snapshot_bypass": known["@no_snapshot_bypass"] ?? false };
+  if (sym.endsWith("Stereo")) a["@stereo"] = true;
   if ("@trails" in known) a["@trails"] = known["@trails"];
   if ("@bypassvolume" in known) a["@bypassvolume"] = known["@bypassvolume"];
   if (/^HD2_Cab/.test(sym) && !("@bypassvolume" in a)) a["@bypassvolume"] = 1;
   return a;
 }
 
-const DEFAULT_IN = (dsp) => ({ "@model": dsp === 0 ? "HD2_AppDSPFlow1Input" : "HD2_AppDSPFlow2Input", "@input": dsp === 0 ? 1 : 0, decay: 0.5, noiseGate: false, threshold: -48 });
+const DEFAULT_IN = (dsp) => ({ "@model": "HD2_AppDSPFlow1Input", "@input": dsp === 0 ? 1 : 0, decay: 0.5, noiseGate: false, threshold: -48 });
 const DEFAULT_IN_B = () => ({ "@model": "HD2_AppDSPFlow2Input", "@input": 0, decay: 0.5, noiseGate: false, threshold: -48 });
 const DEFAULT_OUT = (o = 1) => ({ "@model": "HD2_AppDSPFlowOutput", "@output": o, gain: 0, pan: 0.5 });
 const DEFAULT_SPLIT = () => ({ "@model": "HD2_AppDSPFlowSplitY", "@enabled": true, "@no_snapshot_bypass": false, "@position": 0, BalanceA: 0.5, BalanceB: 0.5, bypass: false });
@@ -86,7 +87,8 @@ export function presetData(blob, name) {
       where.set(s.number, [dk, key]);
     }
     const inp = byIdx(0), out = byIdx(9), split = byIdx(10), join = byIdx(19);
-    if (inp) { d.inputA = { "@model": dsp === 0 ? "HD2_AppDSPFlow1Input" : "HD2_AppDSPFlow2Input", "@input": inp.ioSelect ?? 1, ...valuesJson(dsp === 0 ? 147 : 148, inp.values) }; where.set(inp.number, [dk, "inputA"]); }
+    // HX Edit names every path's first input Flow1Input and the B-branch input Flow2Input.
+    if (inp) { d.inputA = { "@model": "HD2_AppDSPFlow1Input", "@input": inp.ioSelect ?? 1, ...valuesJson(dsp === 0 ? 147 : 148, inp.values) }; where.set(inp.number, [dk, "inputA"]); }
     else d.inputA = DEFAULT_IN(dsp);
     if (out) { d.outputA = { "@model": "HD2_AppDSPFlowOutput", "@output": out.ioSelect ?? 1, ...valuesJson(181, out.values) }; where.set(out.number, [dk, "outputA"]); }
     else d.outputA = DEFAULT_OUT();
