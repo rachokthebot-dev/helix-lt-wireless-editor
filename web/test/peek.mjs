@@ -3,7 +3,7 @@ const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.a
 const p = await b.newPage({ viewport: { width: 1366, height: 1024 } });
 p.on("console", (m) => console.log("console:", m.type(), m.text()));
 p.on("pageerror", (e) => console.log("pageerror:", e.message));
-await p.goto(process.argv[3] || "http://localhost:8765/?bridge=192.168.1.52");
+await p.goto(process.argv[3] || "http://localhost:8765/?bridge=192.168.1.52"); if (process.argv[4]) await p.waitForTimeout(+process.argv[4]);
 await p.waitForFunction(() => document.getElementById("overlay").hidden, null, { timeout: 40000 }).catch((e) => console.log("overlay still up:", e.message));
 console.log(await p.textContent("#ovText"));
 await p.screenshot({ path: process.argv[2] || "/tmp/peek.png" });

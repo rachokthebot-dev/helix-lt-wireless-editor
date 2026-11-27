@@ -1,7 +1,7 @@
 // Helix web editor: served by the ESP32 bridge, talks to the Helix over /ws.
 import { HelixSession, WSPipe, slotLabel, Poisoned, HelixError, PRESETS } from "./proto.js";
 import { parsePreset, renameSnapshotBlob, copySnapshotBlob, KIND } from "./preset.js";
-import { toHlx, presetData, emptyPresetData, toHls } from "./hlx.js";
+import { toHlx, presetData, emptyPresetData, toHls, fromHls, planHlx, applyHlx } from "./hlx.js";
 import { loadCatalog, describe, format, options, toNorm, fromNorm } from "./catalog.js";
 
 const $ = (id) => document.getElementById(id);
@@ -660,16 +660,11 @@ $("filePick").onchange = async (e) => {
   try { j = JSON.parse(await f.text()); } catch { return toast(`${f.name} isn't a file this editor wrote`); }
   const { kind, target } = pickTarget;
   if (kind === "preset" && j.schema === "L6Preset") {
-    // An .hlx: exact when this editor wrote it; one from HX Edit needs rebuilding block by block (not done yet).
-    if (!j.data?.meta?.helix_bridge_doc) return toast("Importing .hlx files made by HX Edit isn't supported yet; files exported from this editor import exactly");
-    j = { format: "helix-bridge-preset", name: j.data.meta.name, doc: j.data.meta.helix_bridge_doc };
+    // An .hlx this editor wrote carries the Helix's own bytes: exact and quick.
+    if (j.data?.meta?.helix_bridge_doc) j = { format: "helix-bridge-preset", name: j.data.meta.name, doc: j.data.meta.helix_bridge_doc };
+    else return importHlx(j.data, target);
   }
-  if (kind === "setlist" && j.schema === "L6Setlist") {
-    const { fromHls } = await import("./hlx.js");
-    const inner = await fromHls(j);
-    if (inner.presets.some((p) => p.meta?.name !== "New Preset" && !p.meta?.helix_bridge_doc)) return toast("This .hls has presets from HX Edit; importing those isn't supported yet");
-    j = { format: "helix-bridge-setlist", name: inner.meta?.name, presets: inner.presets.map((p, i) => (p.meta?.helix_bridge_doc ? { slot: i, name: p.meta.name, doc: p.meta.helix_bridge_doc } : { slot: i, empty: true })) };
-  }
+  if (kind === "setlist" && j.schema === "L6Setlist") return importHls(j);
   if (kind === "preset") {
     if (j.format !== "helix-bridge-preset") return toast(`${f.name} isn't a preset file this editor can read`);
     const firstEmpty = S.names.indexOf(EMPTY);
@@ -703,6 +698,64 @@ $("filePick").onchange = async (e) => {
     });
   }
 };
+
+/** Rebuilds an HX Edit preset in a slot, change by change (about 15 s), then saves it. */
+async function rebuildInto(setlist, slot, data) {
+  const plan = planHlx(data);
+  const warn = await applyHlx(S.s, setlist, slot, plan, {
+    progress: (m) => { $("busyText").textContent = `${plan.name}: ${m}`; },
+    renameSnapshots: async (names) => {
+      let b = await S.s.readCurrent();
+      names.forEach((n, k) => { if (n) b = renameSnapshotBlob(b, k, n); });
+      await S.s.writeCurrent(b, (x) => parsePreset(x).snapshots.every((sn, k) => !names[k] || sn.name === names[k]));
+    },
+  });
+  return { plan, warn };
+}
+async function afterRebuild(setlist, slot, name) {
+  if (S.setlist === setlist) { S.names[slot] = name; renderRail(); }
+  S.info = await S.s.presetInfo(); S.hist = []; S.fut = []; paintUndo(); setDirty(false);
+  if (S.info.setlist !== S.setlist) { S.setlist = S.info.setlist; S.names = await S.s.presets(S.setlist); }
+  await reloadDoc(); renderRail(); renderHeader();
+}
+function showWarnings(title, warn) {
+  if (!warn.length) return;
+  dialog(title, `<p class="hint">Everything else came across. These did not:</p><ul class="hint" style="margin:0;padding-left:18px;display:grid;gap:4px">${warn.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join("")}${warn.length > 20 ? `<li>…and ${warn.length - 20} more</li>` : ""}</ul>`, "OK");
+}
+async function importHlx(data, target) {
+  const firstEmpty = S.names.indexOf(EMPTY), slot = target ?? (firstEmpty >= 0 ? firstEmpty : S.info.slot);
+  const name = await promptDialog(`Import into ${slotLabel(slot)}`, `Preset name${S.names[slot] !== EMPTY ? ` (replaces ${S.names[slot]})` : ""}. An HX Edit preset is rebuilt on the Helix one change at a time; it takes about 15 seconds.`, String(data?.meta?.name ?? "Imported").slice(0, 16), 16);
+  if (!name) return;
+  data.meta = { ...(data.meta ?? {}), name };
+  const sl = S.setlist, prevDoc = await op("Reading the slot", () => S.s.readStored(sl, slot)), prevName = S.names[slot];
+  const { warn } = await op(`Importing ${name}`, () => rebuildInto(sl, slot, data));
+  await afterRebuild(sl, slot, name);
+  remember(`import of ${name}`, async () => { if (prevDoc) await S.s.writeStored(sl, slot, prevName, prevDoc); else await S.s.emptySlot(sl, slot); if (S.setlist === sl) { S.names[slot] = prevDoc ? prevName : EMPTY; renderRail(); } },
+    async () => { await rebuildInto(sl, slot, data); await afterRebuild(sl, slot, name); });
+  toast(`Imported ${name} into ${slotLabel(slot)}`);
+  showWarnings(`Imported ${name}`, warn);
+}
+async function importHls(file) {
+  const inner = await fromHls(file), sl = S.setlist, slName = S.setlists.find((x) => x.index === sl)?.name;
+  const isBlank = (p) => !Object.keys(p.tone?.dsp0 ?? {}).some((k) => k.startsWith("block")) && !Object.keys(p.tone?.dsp1 ?? {}).some((k) => k.startsWith("block"));
+  const rebuild = inner.presets.filter((p) => !p.meta?.helix_bridge_doc && !isBlank(p)).length;
+  const mins = Math.ceil((rebuild * 15) / 60);
+  if (!(await confirmDialog(`Replace ${slName}?`, `All 128 presets in ${slName} are overwritten by ${inner.meta?.name ?? "the file"}.${rebuild ? ` ${rebuild} of them come from HX Edit and are rebuilt one change at a time: about ${mins} minute${mins > 1 ? "s" : ""}.` : ""} This can't be undone; export the setlist first if you want a copy.`, "Replace setlist"))) return;
+  const warnAll = [];
+  await op("Importing the setlist", async () => {
+    for (let i = 0; i < Math.min(128, inner.presets.length); i++) {
+      const p = inner.presets[i], name = String(p.meta?.name ?? EMPTY).slice(0, 16);
+      $("busyText").textContent = `${slotLabel(i)} ${name}…`;
+      if (p.meta?.helix_bridge_doc) await S.s.writeStored(sl, i, name, unb64(p.meta.helix_bridge_doc));
+      else if (isBlank(p) && name === EMPTY) { if (await S.s.readStored(sl, i)) await S.s.emptySlot(sl, i); }
+      else { const { warn } = await rebuildInto(sl, i, p); warnAll.push(...warn.map((w) => `${slotLabel(i)} ${name}: ${w}`)); }
+    }
+    S.names = await S.s.presets(sl);
+  });
+  await afterRebuild(sl, S.info.slot, S.info.name);
+  toast(`Imported ${inner.meta?.name ?? "the setlist"}`);
+  showWarnings("Setlist imported", warnAll);
+}
 
 const fileMenu = $("fileMenu");
 $("fileBtn").onclick = (e) => { e.stopPropagation(); fileMenu.hidden = !fileMenu.hidden; $("fileBtn").setAttribute("aria-expanded", !fileMenu.hidden); };

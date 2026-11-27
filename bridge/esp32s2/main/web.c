@@ -54,6 +54,13 @@ static esp_err_t log_handler(httpd_req_t *req)
     return httpd_resp_send(req, copy, len);
 }
 
+static esp_err_t status_redirect(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "/status.html");
+    return httpd_resp_send(req, NULL, 0);
+}
+
 static esp_err_t status_handler(httpd_req_t *req)
 {
     char body[256];
@@ -184,7 +191,9 @@ void web_start(void)
     httpd_uri_t files = { .uri = "/*", .method = HTTP_GET, .handler = file_handler };
     httpd_register_uri_handler(s_server, &ws);
     httpd_uri_t logu = { .uri = "/log", .method = HTTP_GET, .handler = log_handler };
-    httpd_uri_t stat = { .uri = "/status", .method = HTTP_GET, .handler = status_handler };
+    httpd_uri_t stat = { .uri = "/status.json", .method = HTTP_GET, .handler = status_handler };
+    httpd_uri_t statpage = { .uri = "/status", .method = HTTP_GET, .handler = status_redirect };
+    httpd_register_uri_handler(s_server, &statpage);
     httpd_register_uri_handler(s_server, &logu);
     httpd_register_uri_handler(s_server, &stat);
     httpd_register_uri_handler(s_server, &files);

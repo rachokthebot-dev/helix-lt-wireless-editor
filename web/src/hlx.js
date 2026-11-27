@@ -200,3 +200,146 @@ export async function fromHls(file) {
   const json = await pipeThrough(z, new DecompressionStream("deflate"));
   return JSON.parse(new TextDecoder().decode(json));
 }
+
+/* ---- import: rebuild an .hlx on the Helix, change by change ----
+ * A document built from an .hlx is written and then read back empty by the
+ * Helix (TonePush, on hardware), so an import empties the target slot, loads
+ * it and replays the preset as ordinary edits - models, values, routing,
+ * controllers, then each snapshot - and saves it. */
+
+function resolveModel(node) {
+  const syms = C().syms, b = node["@model"];
+  if (!b) return -1;
+  const stereo = node["@stereo"] === true;
+  for (const cand of [b, b + (stereo ? "Stereo" : "Mono"), b + (stereo ? "Mono" : "Stereo")]) {
+    const i = syms.indexOf(cand);
+    if (i >= 0 && C().models[i]) return i;
+  }
+  return -1;
+}
+function paramIndex(model, key) { return paramIds(model).indexOf(key); }
+
+/** What an .hlx `data` object would do on the device, slot by slot. */
+export function planHlx(data) {
+  const tone = data.tone ?? {}, skipped = [], blocks = [], io = [], ctl = [], snaps = [];
+  const node2slot = new Map(); // "dsp0/block3" -> device slot number
+  for (const dsp of [0, 1]) {
+    const d = tone[`dsp${dsp}`];
+    if (!d) continue;
+    for (const [key, node] of Object.entries(d)) {
+      if (!/^block\d+$/.test(key) || !node?.["@model"]) continue;
+      const pos = node["@position"] ?? +key.slice(5), path = node["@path"] ?? 0;
+      const index = path === 1 ? 11 + pos : 1 + pos;
+      if (index < 1 || index > 18 || index === 9 || index === 10) { skipped.push(`dsp${dsp}/${key}: position ${pos} on path ${path} does not fit`); continue; }
+      const model = resolveModel(node);
+      if (model < 0) { skipped.push(`dsp${dsp}/${key}: unknown model ${node["@model"]}`); continue; }
+      let cab = null;
+      if (node["@cab"] && d[node["@cab"]]) { cab = resolveModel(d[node["@cab"]]); if (cab < 0) skipped.push(`dsp${dsp}/${key}: unknown cab ${d[node["@cab"]]["@model"]}`); }
+      const standaloneCab = /^HD2_Cab/.test(symOf(model));
+      blocks.push({ slot: dsp * 20 + index, model, cab: cab >= 0 ? cab : standaloneCab ? model : null, node, cabNode: node["@cab"] ? d[node["@cab"]] : null, enabled: node["@enabled"] !== false });
+      node2slot.set(`dsp${dsp}/${key}`, dsp * 20 + index);
+    }
+    // Wiring: input, output, split and join keep their device positions.
+    if (d.inputA) { io.push({ slot: dsp * 20, model: dsp === 0 ? 147 : 148, node: d.inputA, routing: d.inputA["@input"] }); node2slot.set(`dsp${dsp}/inputA`, dsp * 20); }
+    if (d.outputA) { io.push({ slot: dsp * 20 + 9, model: 181, node: d.outputA }); node2slot.set(`dsp${dsp}/outputA`, dsp * 20 + 9); }
+    const pathB = blocks.some((b) => Math.floor(b.slot / 20) === dsp && b.slot % 20 >= 11);
+    if (pathB && d.split) { const mdl = resolveModel(d.split); if (mdl >= 0) { io.push({ slot: dsp * 20 + 10, model: mdl, node: d.split, junction: true }); node2slot.set(`dsp${dsp}/split`, dsp * 20 + 10); } }
+    if (pathB && d.join) { const mdl = resolveModel(d.join); if (mdl >= 0) { io.push({ slot: dsp * 20 + 19, model: mdl, node: d.join, junction: true }); node2slot.set(`dsp${dsp}/join`, dsp * 20 + 19); } }
+    if (pathB && (d.split?.["@position"] ?? 0) !== 0) skipped.push(`dsp${dsp}: where path B splits off (position ${d.split["@position"]}) is left at the start`);
+  }
+  const modelAt = (slot) => blocks.find((b) => b.slot === slot)?.model ?? io.find((x) => x.slot === slot)?.model;
+  for (const [dk, perBlock] of Object.entries(tone.controller ?? {})) {
+    for (const [key, params] of Object.entries(perBlock ?? {})) {
+      const slot = node2slot.get(`${dk}/${key}`);
+      if (slot === undefined) continue;
+      for (const [pname, c] of Object.entries(params ?? {})) {
+        const i = paramIndex(modelAt(slot), pname);
+        if (i < 0) { skipped.push(`${dk}/${key}: controller on unknown parameter ${pname}`); continue; }
+        ctl.push({ slot, index: i, source: c["@controller"], min: c["@min"], max: c["@max"] });
+      }
+    }
+  }
+  for (let k = 0; k < 8; k++) {
+    const sn = tone[`snapshot${k}`];
+    if (!sn) continue;
+    const enabled = [], values = [];
+    for (const [dk, states] of Object.entries(sn.blocks ?? {})) for (const [key, on] of Object.entries(states ?? {})) {
+      const slot = node2slot.get(`${dk}/${key}`); if (slot !== undefined) enabled.push({ slot, on: !!on });
+    }
+    for (const [dk, perBlock] of Object.entries(sn.controllers ?? {})) for (const [key, params] of Object.entries(perBlock ?? {})) {
+      const slot = node2slot.get(`${dk}/${key}`); if (slot === undefined) continue;
+      for (const [pname, v] of Object.entries(params ?? {})) { const i = paramIndex(modelAt(slot), pname); if (i >= 0) values.push({ slot, index: i, value: v["@value"] }); }
+    }
+    snaps.push({ index: k, name: String(sn["@name"] ?? `SNAPSHOT ${k + 1}`).slice(0, 15), enabled, values });
+  }
+  return { name: String(data.meta?.name ?? "Imported").slice(0, 16), blocks, io, ctl, snaps, current: tone.global?.["@current_snapshot"] ?? 0, skipped };
+}
+
+function typed(model, index, v) {
+  const p = C().models[model]?.[2]?.[index];
+  if (typeof v === "boolean") return { value: v, isFloat: false };
+  const vt = p ? p[2] : typeof v === "number" && !Number.isInteger(v) ? 1 : 0;
+  return { value: vt === 2 ? !!v : v, isFloat: vt === 1 };
+}
+
+/**
+ * Rebuilds a planned .hlx in (setlist, slot) and saves it. `renameSnapshots`
+ * writes the snapshot names (a document write). Returns what was not applied.
+ */
+export async function applyHlx(s, setlist, slot, plan, { progress = () => {}, renameSnapshots } = {}) {
+  const warn = [...plan.skipped];
+  const step = async (label, fn) => { try { await fn(); } catch (e) { warn.push(`${label}: ${e.message}`); } };
+  progress("Clearing the slot");
+  if (await s.readStored(setlist, slot)) await s.emptySlot(setlist, slot);
+  await s.selectPreset(setlist, slot);
+  const total = plan.blocks.length + plan.io.length + plan.snaps.length + 2;
+  let done = 0;
+  const tick = (what) => progress(`${what} (${Math.round((100 * ++done) / total)}%)`);
+  const setValues = async (slotNo, model, node, label) => {
+    for (const [k, v] of Object.entries(node)) {
+      // @mic and @trails are the one value past the named parameters; the Helix refuses
+      // a set-parameter on that index (error -3), so they keep the model's default.
+      if (k.startsWith("@")) continue;
+      const i = paramIndex(model, k);
+      if (i < 0) continue;
+      const t = typed(model, i, v);
+      await step(`${label} ${k}`, () => s.setParam(slotNo, i, t.value, t.isFloat));
+    }
+  };
+  for (const b of plan.blocks) {
+    const label = `${C().models[b.model]?.[0] ?? b.model} (slot ${b.slot})`;
+    await step(`${label} model`, () => s.setModel(b.slot, b.model, b.cab));
+    await setValues(b.slot, b.model, b.node, label);
+    if (b.cabNode && b.cab !== b.model) warn.push(`${label}: the paired cab's own settings stay at their defaults`);
+    tick(`Placing ${label}`);
+  }
+  for (const x of plan.io) {
+    const label = x.slot % 20 === 0 ? "Input" : x.slot % 20 === 9 ? "Output" : x.slot % 20 === 10 ? "Split" : "Merge";
+    if (x.junction) await step(`${label} type`, () => s.setModel(x.slot, x.model));
+    if (x.routing !== undefined) await step(`${label} Input From`, () => s.setRouting(x.slot, x.routing));
+    if (x.node["@output"] !== undefined && x.node["@output"] !== 1) warn.push(`Output To (${x.node["@output"]}) is not set; the Helix's numbering for it is not mapped yet`);
+    await setValues(x.slot, x.model, x.node, label);
+    tick(label);
+  }
+  for (const c of plan.ctl) {
+    await step(`controller on slot ${c.slot}`, async () => {
+      await s.assignController(c.slot, c.index, c.source);
+      if (c.source !== 19 && typeof c.min === "number" && typeof c.max === "number") await s.setControllerRange(c.slot, c.index, c.min, c.max);
+    });
+  }
+  tick("Controllers");
+  for (const sn of plan.snaps) {
+    await step(`snapshot ${sn.index + 1}`, async () => {
+      await s.selectSnapshot(sn.index);
+      for (const e of sn.enabled) if (plan.blocks.some((b) => b.slot === e.slot)) await step(`snapshot ${sn.index + 1} on/off`, () => s.setEnabled(e.slot, e.on));
+      for (const v of sn.values) { const mdl = plan.blocks.find((b) => b.slot === v.slot)?.model ?? plan.io.find((x) => x.slot === v.slot)?.model; const t = typed(mdl, v.index, v.value); await step(`snapshot ${sn.index + 1} value`, () => s.setParam(v.slot, v.index, t.value, t.isFloat)); }
+    });
+    tick(`Snapshot ${sn.index + 1}`);
+  }
+  if (renameSnapshots) await step("snapshot names", () => renameSnapshots(plan.snaps.map((x) => x.name)));
+  await step("current snapshot", () => s.selectSnapshot(plan.current));
+  progress("Saving");
+  await s.save(setlist, slot, plan.name);
+  tick("Saved");
+  return warn;
+}

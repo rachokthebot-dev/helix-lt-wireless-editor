@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Helix Bridge Status</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+  body { overflow-y: auto; }
+  .page { max-width: 880px; margin: 0 auto; display: grid; gap: 16px; padding-block: 16px 40px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  .page h1 { margin: 0; font-family: var(--display); font-size: 28px; }
+  .page h2 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+  .fact { display: grid; gap: 2px; }
+  .fact span { font-size: 12px; color: var(--muted); }
+  .fact b { font-size: 17px; font-variant-numeric: tabular-nums; }
+  .legend i.swatch { display: inline-block; width: 14px; height: 14px; border: 0; border-radius: 50%; margin-right: 10px; vertical-align: -2px; box-shadow: 0 0 0 2px var(--glass-edge); }
+  .legend { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+  .legend li { display: grid; grid-template-columns: 190px 1fr; gap: 12px; align-items: baseline; }
+  .legend li.now { font-weight: 600; }
+  @keyframes blink { 50% { opacity: 0.1; } }
+  @keyframes breathe { 50% { opacity: 0.25; } }
+  .blink { animation: blink 1s steps(1) infinite; } .fast { animation: blink 0.24s steps(1) infinite; } .breathe { animation: breathe 2s ease-in-out infinite; }
+  @media (prefers-reduced-motion: reduce) { .blink, .fast, .breathe { animation: none; } }
+  pre { margin: 0; max-height: 360px; overflow: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
+  .links { display: flex; gap: 10px; flex-wrap: wrap; }
+  .links a { color: inherit; text-decoration: none; }
+  @media (max-width: 560px) { .legend li { grid-template-columns: 1fr; gap: 2px; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="links"><a class="btn" href="/">← Editor</a><a class="btn" href="#log">Log</a></div>
+  <h1>Helix Bridge</h1>
+  <section class="card2">
+    <h2>Now</h2>
+    <div class="facts">
+      <div class="fact"><span>Network</span><b id="net">…</b></div>
+      <div class="fact"><span>Address</span><b id="ip">…</b></div>
+      <div class="fact"><span>Helix on USB</span><b id="helix">…</b></div>
+      <div class="fact"><span>Connected editor</span><b id="client">…</b></div>
+      <div class="fact"><span>Running for</span><b id="up">…</b></div>
+      <div class="fact"><span>Free memory</span><b id="heap">…</b></div>
+    </div>
+  </section>
+  <section class="card2">
+    <h2>What the light on the bridge means</h2>
+    <ul class="legend">
+      <li data-led="joining"><span><i class="swatch blink" style="background:#2f6fd6"></i>Blue, blinking</span><span>Joining your home Wi-Fi. If it keeps blinking for 15 seconds it starts its own network instead.</span></li>
+      <li data-led="nohelix"><span><i class="swatch" style="background:#f2a01c"></i>Amber, steady</span><span>Wi-Fi is up but no Helix on USB: check the cable and that the Helix is on.</span></li>
+      <li data-led="home"><span><i class="swatch breathe" style="background:#1fbf6a"></i>Green, breathing</span><span>Ready on your home network; no editor connected.</span></li>
+      <li data-led="own"><span><i class="swatch breathe" style="background:#19c3c3"></i>Cyan, breathing</span><span>Ready on the bridge's own network (192.168.4.1); no editor connected.</span></li>
+      <li data-led="client"><span><i class="swatch" style="background:#1fbf6a"></i>Green or cyan, steady</span><span>An editor is connected. It flickers white with each message to and from the Helix.</span></li>
+      <li><span><i class="swatch fast" style="background:#e2553a"></i>Red, fast blink</span><span>Something failed (lost the Helix, a USB error, a stalled connection). Shown for 3 seconds, then back to normal.</span></li>
+    </ul>
+  </section>
+  <section class="card2" id="log">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2>Recent log</h2><button class="btn" id="refresh">Refresh</button></div>
+    <pre id="logText">…</pre>
+  </section>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const dur = (s) => (s < 120 ? `${s} s` : s < 7200 ? `${Math.floor(s / 60)} min` : `${(s / 3600).toFixed(1)} h`);
+async function status() {
+  try {
+    const j = await (await fetch("/status.json", { cache: "no-store" })).json();
+    $("net").textContent = { home: "Home Wi-Fi", own: "Bridge's own network", joining: "Joining…" }[j.network] ?? j.network;
+    $("ip").textContent = j.ip || "–";
+    $("helix").textContent = j.helix ? "Connected" : "Not connected";
+    $("client").textContent = { none: "None", web: "Web editor", tcp: "TCP tool (hxcli)" }[j.client] ?? j.client;
+    $("up").textContent = dur(j.uptime_s);
+    $("heap").textContent = `${Math.round(j.free_heap / 1024)} KB`;
+    const now = j.network === "joining" ? "joining" : !j.helix ? "nohelix" : j.client !== "none" ? "client" : j.network;
+    document.querySelectorAll(".legend li").forEach((li) => li.classList.toggle("now", li.dataset.led === now));
+  } catch { $("net").textContent = "Bridge not reachable"; }
+}
+async function log() {
+  try { const t = await (await fetch("/log", { cache: "no-store" })).text(); const el = $("logText"); el.textContent = t.replace(/\x1b\[[0-9;]*m/g, "") || "(empty)"; el.scrollTop = el.scrollHeight; } catch {}
+}
+$("refresh").onclick = log;
+status(); log(); setInterval(status, 2000);
+</script>
+</body>
+</html>

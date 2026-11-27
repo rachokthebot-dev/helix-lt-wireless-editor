@@ -155,6 +155,34 @@ export class HelixSession {
   setParam(block, index, value, isFloat) {
     return this.run(() => this._request(CH.data, Op.setParam, m(K.block, block, K.commit, true, K.path, 0, K.paramIndex, index, K.value, wire(value, isFloat))));
   }
+  /** Moves the editing cursor to a block; model changes and clearing only work on the selected block. */
+  selectBlock(block) { return this.run(() => this._deferred(CH.data, Op.selectBlock, m(K.block, block, K.path, 0))); }
+  /** Replaces a block's model with its defaults (edit buffer). pairedCab makes an amp+cab block. */
+  setModel(block, model, pairedCab = null) {
+    return this.run(async () => {
+      await this._deferred(CH.data, Op.selectBlock, m(K.block, block, K.path, 0));
+      await this._deferred(CH.data, 40, m(K.block, block, 100, m(23, pairedCab !== null, 25, model, 26, pairedCab ?? -1)));
+    });
+  }
+  /** Empties a block position (edit buffer). */
+  clearBlock(block) {
+    return this.run(async () => {
+      await this._deferred(CH.data, Op.selectBlock, m(K.block, block, K.path, 0));
+      await this._deferred(CH.data, 28, m(K.block, block));
+    });
+  }
+  /** Puts a parameter under a controller by its source ordinal (19 Snapshots, 1-2 expression pedals...), or 0 to remove. */
+  assignController(block, param, source) {
+    return this.run(() => this._request(CH.data, Op.assign, m(K.block, block, K.path, 0, K.paramIndex, param, K.commit, true,
+      K.assignFlags, source, K.assignKind, source ? 4 : 0, K.assignExtra, false)));
+  }
+  /** A controller's travel, in the parameter's own units: opcodes 65 (min) and 66 (max). */
+  setControllerRange(block, param, min, max) {
+    return this.run(async () => {
+      await this._request(CH.data, 65, m(K.block, block, K.commit, true, K.path, 0, K.paramIndex, param, K.value, new F32(min)));
+      await this._request(CH.data, 66, m(K.block, block, K.commit, true, K.path, 0, K.paramIndex, param, K.value, new F32(max)));
+    });
+  }
   /** Input From / Output To: opcode 42 {98: slot, 51: destination}; a document write or opcode 30 is refused. */
   setRouting(block, to) { return this.run(() => this._request(CH.data, 42, m(K.block, block, 51, to))); }
   setEnabled(block, enabled) { return this.run(() => this._request(CH.data, Op.setEnabled, m(K.block, block, K.enabled, !!enabled))); }
