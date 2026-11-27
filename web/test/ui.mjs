@@ -158,20 +158,22 @@ try {
   await page.click(`.item[data-p="${src}"]`, { button: "right" }); await page.click('#ctx button:has-text("Copy")'); await settle();
   await page.selectOption("#setlist", "6"); await settle();
   const empties = [];
-  for (let i = 127; i >= 0 && empties.length < 2; i--) if ((await ev((i) => window.__hx.readStored(6, i), i)) === null) empties.push(i);
+  const n5 = await ev(() => window.__hx.S.names);
+  for (let i = 127; i >= 0 && empties.length < 2; i--) if (n5[i] === "New Preset") empties.push(i); // HX Edit leaves real blank presets in unused slots
   ok("two empty slots in USER 5", empties.length === 2, empties.join(","));
   if (empties.length === 2) {
     const [a, b] = empties;
     const nameAt = (i) => page.textContent(`.item[data-p="${i}"] span:last-child`);
     await page.click(`.item[data-p="${a}"]`, { button: "right" }); await page.click('#ctx button:has-text("Paste")'); await settle();
-    ok("paste a preset", (await nameAt(a)) !== "New Preset" && (await ev((a) => window.__hx.readStored(6, a), a)) !== null, await nameAt(a));
+    ok("paste a preset", (await nameAt(a)) !== "New Preset", await nameAt(a));
     await page.click(`.item[data-p="${a}"]`, { button: "right" }); await page.click('#ctx button:has-text("Rename")');
     await page.fill("#dName", "UITEST REN"); await page.click("#dlgOk"); await settle();
     ok("rename a preset", (await nameAt(a)) === "UITEST REN");
     await page.waitForTimeout(1500);
     const [dl] = await Promise.all([page.waitForEvent("download"), (async () => { await page.click(`.item[data-p="${a}"]`, { button: "right" }); await page.click('#ctx button:has-text("Export")'); })()]);
     const file = `${SHOTS}/${dl.suggestedFilename()}`; await dl.saveAs(file);
-    ok("export a preset", JSON.parse(fs.readFileSync(file, "utf8")).format === "helix-bridge-preset", dl.suggestedFilename());
+    const exp = JSON.parse(fs.readFileSync(file, "utf8"));
+    ok("export a preset as HX Edit .hlx", exp.schema === "L6Preset" && !!exp.data?.tone?.dsp0 && !!exp.data?.meta?.helix_bridge_doc, dl.suggestedFilename());
     await page.click(`.item[data-p="${a}"]`, { button: "right" }); await page.click('#ctx button:has-text("Delete")'); await page.click("#dlgOk"); await settle();
     ok("delete a preset", (await nameAt(a)) === "New Preset" && (await ev((a) => window.__hx.readStored(6, a), a)) === null);
     await page.click("#undoBtn"); await settle();
@@ -196,9 +198,31 @@ try {
     ok("save keeps an edit", near((await slotVals(n)).values[j], want));
     // clean up both slots
     for (const i of [a, b]) { await page.click(`.item[data-p="${i}"]`, { button: "right" }); await page.click('#ctx button:has-text("Delete")'); await page.click("#dlgOk"); await settle(); }
-    ok("test slots emptied again", (await ev((a) => window.__hx.readStored(6, a), a)) === null && (await ev((b) => window.__hx.readStored(6, b), b)) === null);
+    ok("test slots emptied again", (await nameAt(a)) === "New Preset" && (await nameAt(b)) === "New Preset");
   }
   await shot("04-user5");
+
+  // HX Edit file into an empty slot (rebuilt on the Helix), then an .hls export of USER 5.
+  const hxFile = process.env.HX_EDIT_HLX;
+  if (hxFile && fs.existsSync(hxFile)) {
+    const names = await ev(() => window.__hx.S.names);
+    const slot = names.lastIndexOf("New Preset");
+    await page.click(`.item[data-p="${slot}"]`, { button: "right" });
+    const [fc2] = await Promise.all([page.waitForEvent("filechooser"), page.click('#ctx button:has-text("Import")')]);
+    await fc2.setFiles(hxFile);
+    await page.fill("#dName", "UITEST HXE"); await page.click("#dlgOk");
+    await page.waitForFunction(() => !window.__hx.S.busy, null, { timeout: 120000 }); await settle();
+    await page.waitForTimeout(500);
+    if (await page.locator("#dialog:not([hidden])").count()) await page.click("#dlgOk");
+    const blocks = await ev(() => window.__hx.S.doc.slots.filter((x) => x.model !== null && x.kind === 6).length);
+    ok("import a preset exported by HX Edit", (await ev(() => window.__hx.S.info.name)) === "UITEST HXE" && blocks > 3, `${blocks} blocks rebuilt`);
+    await page.click(`.item[data-p="${slot}"]`, { button: "right" }); await page.click('#ctx button:has-text("Delete")'); await page.click("#dlgOk"); await settle();
+  }
+  const [dls] = await Promise.all([page.waitForEvent("download", { timeout: 180000 }), (async () => { await page.click("#fileBtn"); await page.click('#fileMenu button[data-act="exp-setlist"]'); })()]);
+  const hls = `${SHOTS}/${dls.suggestedFilename()}`; await dls.saveAs(hls);
+  const hj = JSON.parse(fs.readFileSync(hls, "utf8"));
+  ok("export the setlist as HX Edit .hls", hj.schema === "L6Setlist" && hj.compression?.type === "zlib" && hj.encoded_data?.length > 100, dls.suggestedFilename());
+  await settle();
 
   // Phone width
   await page.setViewportSize({ width: 390, height: 844 }); await page.waitForTimeout(400); await shot("05-phone");

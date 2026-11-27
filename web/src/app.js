@@ -720,7 +720,7 @@ async function afterRebuild(setlist, slot, name) {
 }
 function showWarnings(title, warn) {
   if (!warn.length) return;
-  dialog(title, `<p class="hint">Everything else came across. These did not:</p><ul class="hint" style="margin:0;padding-left:18px;display:grid;gap:4px">${warn.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join("")}${warn.length > 20 ? `<li>…and ${warn.length - 20} more</li>` : ""}</ul>`, "OK");
+  dialog(title, `<p class="hint">Everything else came across. These did not:</p><ul class="hint" style="margin:0;padding-left:18px;display:grid;gap:4px">${warn.slice(0, 20).map((w) => `<li>${esc(w)}</li>`).join("")}${warn.length > 20 ? `<li>…and ${warn.length - 20} more</li>` : ""}</ul>`, "OK", { cancel: false });
 }
 async function importHlx(data, target) {
   const firstEmpty = S.names.indexOf(EMPTY), slot = target ?? (firstEmpty >= 0 ? firstEmpty : S.info.slot);
@@ -728,8 +728,7 @@ async function importHlx(data, target) {
   if (!name) return;
   data.meta = { ...(data.meta ?? {}), name };
   const sl = S.setlist, prevDoc = await op("Reading the slot", () => S.s.readStored(sl, slot)), prevName = S.names[slot];
-  const { warn } = await op(`Importing ${name}`, () => rebuildInto(sl, slot, data));
-  await afterRebuild(sl, slot, name);
+  const { warn } = await op(`Importing ${name}`, async () => { const r = await rebuildInto(sl, slot, data); await afterRebuild(sl, slot, name); return r; });
   remember(`import of ${name}`, async () => { if (prevDoc) await S.s.writeStored(sl, slot, prevName, prevDoc); else await S.s.emptySlot(sl, slot); if (S.setlist === sl) { S.names[slot] = prevDoc ? prevName : EMPTY; renderRail(); } },
     async () => { await rebuildInto(sl, slot, data); await afterRebuild(sl, slot, name); });
   toast(`Imported ${name} into ${slotLabel(slot)}`);
@@ -751,8 +750,8 @@ async function importHls(file) {
       else { const { warn } = await rebuildInto(sl, i, p); warnAll.push(...warn.map((w) => `${slotLabel(i)} ${name}: ${w}`)); }
     }
     S.names = await S.s.presets(sl);
+    await afterRebuild(sl, S.info.slot, S.info.name);
   });
-  await afterRebuild(sl, S.info.slot, S.info.name);
   toast(`Imported ${inner.meta?.name ?? "the setlist"}`);
   showWarnings("Setlist imported", warnAll);
 }
@@ -789,9 +788,10 @@ addEventListener("keydown", (e) => {
   else if ((e.key === "Backspace" || e.key === "Delete") && !empty) { e.preventDefault(); pi !== null ? deletePreset(pi) : sk > 0 && deleteSnap(sk); }
 });
 
-function dialog(title, body, okLabel) {
+function dialog(title, body, okLabel, { cancel = true } = {}) {
   return new Promise((resolve) => {
     $("dlgTitle").textContent = title; $("dlgBody").innerHTML = body; $("dlgOk").textContent = okLabel; $("dialog").hidden = false;
+    $("dlgCancel").hidden = !cancel;
     const done = (v) => { $("dialog").hidden = true; $("dlgOk").onclick = $("dlgCancel").onclick = null; resolve(v); };
     $("dlgOk").onclick = () => done(true); $("dlgCancel").onclick = () => done(false);
     const input = $("dlgBody").querySelector("input");

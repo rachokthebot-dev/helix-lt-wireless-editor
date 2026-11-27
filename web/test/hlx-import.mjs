@@ -15,7 +15,10 @@ const orig = await s.presetInfo();
 const USER5 = 6;
 let target = -1;
 try {
-  for (let i = 127; i >= 0; i--) if ((await s.readStored(USER5, i)) === null) { target = i; break; }
+  // HX Edit fills a setlist with real blank presets, so an unused slot is one named New Preset.
+  const names = await s.presets(USER5);
+  for (let i = 127; i >= 0; i--) if (names[i] === "New Preset") { target = i; break; }
+  if (target < 0) throw new Error("no unused slot in USER 5");
   console.log("target", slotLabel(target));
   const t0 = Date.now();
   const warn = await applyHlx(s, USER5, target, plan, {
