@@ -1,6 +1,7 @@
 // Helix web editor: served by the ESP32 bridge, talks to the Helix over /ws.
 import { HelixSession, WSPipe, slotLabel, Poisoned, HelixError, PRESETS } from "./proto.js";
-import { parsePreset, renameSnapshotBlob, KIND } from "./preset.js";
+import { parsePreset, renameSnapshotBlob, copySnapshotBlob, KIND } from "./preset.js";
+import { toHlx, presetData, emptyPresetData, toHls } from "./hlx.js";
 import { loadCatalog, describe, format, options, toNorm, fromNorm } from "./catalog.js";
 
 const $ = (id) => document.getElementById(id);
@@ -463,6 +464,24 @@ function sig(blob) {
   const d = parsePreset(blob);
   return JSON.stringify([d.snapshots.map((s) => [s.name, s.enabled, [...s.values]]), d.slots.map((s) => [s.number, s.enabled, s.values])]);
 }
+/**
+ * Snapshot edits as one document write (about 2 s, whatever the preset holds).
+ * The active snapshot keeps its live state in the blocks rather than in its
+ * entry, so when it is involved another snapshot is made active for the write.
+ */
+async function snapshotWrite(involved, mutate) {
+  const act = active();
+  const park = involved.includes(act) ? [0, 1, 2, 3, 4, 5, 6, 7].find((k) => !involved.includes(k)) : null;
+  if (park !== null) await S.s.selectSnapshot(park);
+  const blob = await S.s.readCurrent();
+  const want = mutate(blob), w = parsePreset(want);
+  const view = (d) => JSON.stringify(involved.map((k) => [d.snapshots[k].name, d.snapshots[k].enabled, [...d.snapshots[k].values]]));
+  const target = view(w);
+  await S.s.writeCurrent(want, (b) => view(parsePreset(b)) === target);
+  if (park !== null) await S.s.selectSnapshot(act);
+}
+const sameNamed = (blob, k, name) => (name ? renameSnapshotBlob(blob, k, name) : blob);
+
 async function renameSnapshotTo(k, name) {
   const b = renameSnapshotBlob(S.blob, k, name);
   await S.s.writeCurrent(b, (x) => parsePreset(x).snapshots[k]?.name === name);
@@ -491,29 +510,29 @@ function clipSnap(k, cut) {
 async function pasteSnap(k) {
   const c = S.clip;
   if (c?.kind !== "snap" || (c.cut && c.from === k)) return;
-  await docChange(`Paste of ${c.name} over ${S.doc.snapshots[k].name}`, async () => {
-    const skipped = await applySnapState(k, c.state);
-    if (c.cut && c.preset === `${S.info.setlist}:${S.info.slot}`) {
-      await reloadDoc();
-      await applySnapState(c.from, snapState(0));
-      await reloadDoc();
-      await renameSnapshotTo(k, c.name);
-      await reloadDoc();
-      await renameSnapshotTo(c.from, `SNAPSHOT ${c.from + 1}`);
-      S.clip = null;
+  const here = c.preset === `${S.info.setlist}:${S.info.slot}`, target = S.doc.snapshots[k].name;
+  await docChange(`Paste of ${c.name} over ${target}`, async () => {
+    if (here) {
+      // Same preset: copy the entry byte for byte in one write.
+      await snapshotWrite(c.cut ? [c.from, k, 0] : [c.from, k], (b) => {
+        b = copySnapshotBlob(b, c.from, k);
+        if (c.cut) { b = sameNamed(b, k, c.name); if (c.from !== 0) b = copySnapshotBlob(b, 0, c.from); b = sameNamed(b, c.from, `SNAPSHOT ${c.from + 1}`); }
+        return b;
+      });
+      if (c.cut) S.clip = null;
+      toast(`${c.cut ? "Moved" : "Pasted"} ${c.name} into snapshot ${k + 1}`);
+    } else {
+      // From another preset: match block by block and set what fits.
+      const skipped = await applySnapState(k, c.state);
+      toast(skipped ? `Pasted; ${skipped} settings did not match this preset's blocks` : `Pasted ${c.name} into snapshot ${k + 1}`);
     }
-    toast(skipped ? `Pasted; ${skipped} settings did not match this preset's blocks` : `Pasted ${c.name} into snapshot ${k + 1}`);
   });
   renderSnaps();
 }
 async function deleteSnap(k) {
   const name = S.doc.snapshots[k].name;
   if (!(await confirmDialog(`Delete ${name}?`, `A preset always has 8 snapshots, so this resets snapshot ${k + 1}: its name goes back to "SNAPSHOT ${k + 1}" and its blocks and knobs match Snapshot 1. Undo brings it back.`, "Delete"))) return;
-  await docChange(`Delete of ${name}`, async () => {
-    await applySnapState(k, snapState(0));
-    await reloadDoc();
-    await renameSnapshotTo(k, `SNAPSHOT ${k + 1}`);
-  });
+  await docChange(`Delete of ${name}`, () => snapshotWrite([0, k], (b) => sameNamed(copySnapshotBlob(b, 0, k), k, `SNAPSHOT ${k + 1}`)));
 }
 async function renameSnapDialog(k) {
   const v = await promptDialog(`Rename snapshot ${k + 1}`, "Snapshot name (up to 15 characters)", S.doc.snapshots[k].name, 15);
@@ -603,7 +622,11 @@ const safe = (s) => String(s).replace(/[\\/:*?"<>|]+/g, "_").trim() || "preset";
 async function exportPreset(i) {
   const doc = await op("Reading the preset", () => S.s.readStored(S.setlist, i));
   if (!doc) return toast(`${slotLabel(i)} is empty`);
-  download(`${safe(S.names[i])}.hxpreset`, { format: "helix-bridge-preset", version: 1, name: S.names[i], doc: b64(doc) });
+  // HX Edit's .hlx; the device's own bytes ride along so this editor can restore it exactly.
+  const { file, skipped } = toHlx(doc, S.names[i]);
+  file.data.meta.helix_bridge_doc = b64(doc);
+  download(`${safe(S.names[i])}.hlx`, file);
+  if (skipped.length) toast(`Exported; not carried: ${skipped.slice(0, 2).join("; ")}`);
   if (S.dirty && S.info.setlist === S.setlist && S.info.slot === i) toast("Exported the saved version; save first to include your latest edits");
 }
 async function exportSetlist() {
@@ -612,10 +635,12 @@ async function exportSetlist() {
     for (let i = 0; i < PRESETS; i++) {
       $("busyText").textContent = `Reading ${slotLabel(i)} of 32D…`;
       const doc = await S.s.readStored(sl, i);
-      presets.push(doc ? { slot: i, name: S.names[i], doc: b64(doc) } : { slot: i, empty: true });
+      if (doc) { const d = presetData(doc, S.names[i]).data; d.meta.helix_bridge_doc = b64(doc); presets.push(d); }
+      else presets.push(emptyPresetData());
     }
   });
-  download(`${safe(S.setlists.find((x) => x.index === sl)?.name)}.hxsetlist`, { format: "helix-bridge-setlist", version: 1, name: S.setlists.find((x) => x.index === sl)?.name, presets });
+  const slName = S.setlists.find((x) => x.index === sl)?.name;
+  download(`${safe(slName)}.hls`, await toHls(slName, presets));
 }
 function exportSnapshot(k) {
   download(`${safe(S.info.name)} - ${safe(S.doc.snapshots[k].name)}.hxsnapshot`,
@@ -625,7 +650,7 @@ function exportSnapshot(k) {
 let pickTarget = null;
 function pickFile(kind, target) {
   pickTarget = { kind, target };
-  $("filePick").accept = { preset: ".hxpreset,.json", setlist: ".hxsetlist,.json", snap: ".hxsnapshot,.json" }[kind];
+  $("filePick").accept = { preset: ".hlx,.hxpreset,.json", setlist: ".hls,.hxsetlist,.json", snap: ".hxsnapshot,.json" }[kind];
   $("filePick").value = ""; $("filePick").click();
 }
 $("filePick").onchange = async (e) => {
@@ -634,8 +659,19 @@ $("filePick").onchange = async (e) => {
   let j;
   try { j = JSON.parse(await f.text()); } catch { return toast(`${f.name} isn't a file this editor wrote`); }
   const { kind, target } = pickTarget;
+  if (kind === "preset" && j.schema === "L6Preset") {
+    // An .hlx: exact when this editor wrote it; one from HX Edit needs rebuilding block by block (not done yet).
+    if (!j.data?.meta?.helix_bridge_doc) return toast("Importing .hlx files made by HX Edit isn't supported yet; files exported from this editor import exactly");
+    j = { format: "helix-bridge-preset", name: j.data.meta.name, doc: j.data.meta.helix_bridge_doc };
+  }
+  if (kind === "setlist" && j.schema === "L6Setlist") {
+    const { fromHls } = await import("./hlx.js");
+    const inner = await fromHls(j);
+    if (inner.presets.some((p) => p.meta?.name !== "New Preset" && !p.meta?.helix_bridge_doc)) return toast("This .hls has presets from HX Edit; importing those isn't supported yet");
+    j = { format: "helix-bridge-setlist", name: inner.meta?.name, presets: inner.presets.map((p, i) => (p.meta?.helix_bridge_doc ? { slot: i, name: p.meta.name, doc: p.meta.helix_bridge_doc } : { slot: i, empty: true })) };
+  }
   if (kind === "preset") {
-    if (j.format !== "helix-bridge-preset") return toast(`${f.name} isn't a preset file from this editor`);
+    if (j.format !== "helix-bridge-preset") return toast(`${f.name} isn't a preset file this editor can read`);
     const firstEmpty = S.names.indexOf(EMPTY);
     const slot = target ?? (firstEmpty >= 0 ? firstEmpty : S.info.slot);
     const name = await promptDialog(`Import into ${slotLabel(slot)}`, `Preset name${S.names[slot] !== EMPTY ? ` (replaces ${S.names[slot]})` : ""}`, j.name, 16);

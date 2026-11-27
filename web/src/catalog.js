@@ -7,6 +7,7 @@ export async function loadCatalog(url = "catalog.json") {
   return C;
 }
 export function useCatalog(c) { C = c; }
+export const rawCatalog = () => C;
 
 const IO = { 0: [147, 148], 1: [181, 181] }; // input / output block models on DSP 1 and 2
 

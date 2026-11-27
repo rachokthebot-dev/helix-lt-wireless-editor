@@ -4,7 +4,8 @@
 #include <stdint.h>
 
 #define BRIDGE_PORT 7349
-#define OUT_MAX 2048    // largest message the client may send: one device frame is at most ~280 bytes
+#define OUT_MAX 2048    // largest single transfer (a host frame is at most 64 bytes at full speed)
+#define BURST_MAX 4096  // largest burst of host frames in one client message
 
 void wifi_start(void);
 
@@ -34,6 +35,7 @@ void usb_link_start(void);
 bool usb_link_ready(void);                  // Helix enumerated
 bool usb_session_open(usb_rx_fn on_rx);     // claim + clear halts + start reading
 int  usb_session_write(const uint8_t *data, size_t len, uint32_t timeout_ms); // 0 ok, -1 failed
+int  usb_session_write_burst(const uint8_t *buf, size_t len); // several frames, paced by the Helix's acks
 void usb_session_close(void);               // stop reading + release
 uint8_t *usb_out_buffer(void);              // OUT_MAX bytes, filled before usb_session_write
 extern volatile bool usb_session_failed;    // set from USB context when the device went away

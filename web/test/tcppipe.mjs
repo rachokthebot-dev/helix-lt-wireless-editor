@@ -10,6 +10,7 @@ export class TCPPipe {
     });
   }
   constructor(sock) {
+    this.burst = !process.env.HX_NO_BURST;
     this.sock = sock; this.buf = Buffer.alloc(0); this.inbox = []; this.waiter = null; this.error = null;
     sock.setNoDelay(true);
     sock.on("data", (d) => {

@@ -56,13 +56,13 @@ static esp_err_t ws_handler(httpd_req_t *req)
     }
     httpd_ws_frame_t f = { 0 };
     if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK) return ESP_FAIL;
-    if (f.len > OUT_MAX) { ESP_LOGE(TAG, "frame of %u bytes is too large", (unsigned)f.len); return ESP_FAIL; }
-    static uint8_t scratch[64];
+    if (f.len > BURST_MAX) { ESP_LOGE(TAG, "message of %u bytes is too large", (unsigned)f.len); return ESP_FAIL; }
+    static uint8_t scratch[64], burst[BURST_MAX];
     bool ours = fd == s_ws_fd && f.type == HTTPD_WS_TYPE_BINARY;
-    f.payload = ours ? usb_out_buffer() : scratch;
+    f.payload = !ours ? scratch : f.len > 64 ? burst : usb_out_buffer();
     if (!ours && f.len > sizeof(scratch)) return ESP_FAIL;
     if (f.len && httpd_ws_recv_frame(req, &f, f.len) != ESP_OK) return ESP_FAIL;
-    if (ours && f.len && usb_session_write(f.payload, f.len, 5000) != 0) {
+    if (ours && f.len && (f.len > 64 ? usb_session_write_burst(f.payload, f.len) : usb_session_write(f.payload, f.len, 5000)) != 0) {
         ESP_LOGE(TAG, "USB write failed");
         return ESP_FAIL; // closes the socket, which releases the Helix
     }

@@ -80,10 +80,40 @@ for idx, e in enumerate(sym):
         cat = lookup(cat_of, s) or "Other"
     out[str(idx)] = [name, cat, params]
 
+# HX Edit's per-block @-attributes, by the shared model name a .hlx uses: the
+# most common value in a corpus of real .hlx files when one is available
+# (HX_HLX_CORPUS, a folder of .hlx), else rules by family.
+import collections
+corpus = os.environ.get("HX_HLX_CORPUS", os.path.expanduser("~/helix-library/presets"))
+attr_votes = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
+if os.path.isdir(corpus):
+    for f in glob.glob(os.path.join(corpus, "*.hlx"))[:6000]:
+        try:
+            t = json.load(open(f))["data"]["tone"]
+        except Exception:
+            continue
+        for d in ("dsp0", "dsp1"):
+            for k, b in (t.get(d) or {}).items():
+                if not isinstance(b, dict) or "@model" not in b or not k.startswith("block") or "@cab" in b:
+                    continue
+                for a in ("@type", "@trails", "@bypassvolume", "@no_snapshot_bypass"):
+                    if a in b:
+                        attr_votes[b["@model"]][a][json.dumps(b[a])] += 1
+hlx = {}
+for base, votes in attr_votes.items():
+    hlx[base] = {a: json.loads(c.most_common(1)[0][0]) for a, c in votes.items()}
+
 keep = ("format", "formatUnits", "dspToDisplayScale", "isDiscrete", "alias", "minimumValue", "maximumValue",
         "dspToDisplayIntegerOffset", "zeroValue", "unitsMultiplier")
 fmt = {k: {kk: vv for kk, vv in v.items() if kk in keep} for k, v in controls.items() if isinstance(v, dict)}
-doc = {"models": out, "cats": cats, "fmt": fmt}
+# Device-default boilerplate a .hlx carries beside the tone (Variax, DT, Powercab,
+# global settings), from an HX Edit-exported Helix LT preset.
+skel_path = os.environ.get("HX_HLX_SKELETON", os.path.expanduser("~/claude/projects/music-apps/packages/gain-estimator/data/skeleton.hlx.json"))
+boiler = {}
+if os.path.exists(skel_path):
+    t = json.load(open(skel_path))["data"]["tone"]
+    boiler = {k: v for k, v in t.items() if k in ("variax", "dt0", "dt1", "dtdual", "powercab0", "powercab1", "powercabdual", "global")}
+doc = {"models": out, "cats": cats, "fmt": fmt, "hlx": hlx, "boiler": boiler, "syms": [e["symbol"] for e in sym]}
 dst = os.path.join(os.path.dirname(__file__), "..", "src", "catalog.json")
 json.dump(doc, open(dst, "w"), separators=(",", ":"))
 print(f"{len(out)} models, {os.path.getsize(dst)} bytes -> {os.path.relpath(dst)}")

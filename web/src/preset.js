@@ -35,6 +35,8 @@ export function parsePreset(blob) {
         enabled: at(body, 10) ?? true, values: Array.isArray(values) ? values.slice() : [],
         // Input From / Output To live outside the value array (keys 5 and 6).
         ioSelect: kind === KIND.input ? at(body, 5) : kind === KIND.output ? at(body, 6) : undefined,
+        cabValues: (at(body, 12, 4) ?? []).slice(),               // a paired or standalone cab's values
+        attach: kind === KIND.split || kind === KIND.join ? at(body, 13) : undefined, // where a junction meets the main line
       });
     });
   }
@@ -60,6 +62,8 @@ export function parsePreset(blob) {
     // [2] holds [set?, place, value] per assignment place
     values: new Map((at(s, 2) ?? []).filter(Array.isArray).map((e) => [e[1], e[2]])),
     tempo: at(s, 5),
+    color: at(s, 12) ?? 0,
+    named: at(s, 14),
   })) : [];
   return {
     tone, slots, controlled, snapshots,
@@ -110,3 +114,87 @@ export function renameSnapshotBlob(blob, index, name) {
 
 /** What a snapshot rename should read back as. */
 export function snapshotNamesOf(blob) { return parsePreset(blob).snapshots.map((s) => s.name); }
+
+/* ---- byte-level edits that keep the rest of the document exact ---- */
+
+/** End offset of the MessagePack value starting at pos. */
+function skip(b, pos) {
+  const t = b[pos], dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const u8 = (o) => b[o], u16 = (o) => dv.getUint16(o), u32 = (o) => dv.getUint32(o);
+  const many = (n, at, per) => { for (let i = 0; i < n * per; i++) at = skip(b, at); return at; };
+  if (t <= 0x7f || t >= 0xe0 || t === 0xc0 || t === 0xc2 || t === 0xc3) return pos + 1;
+  if (t >= 0x80 && t <= 0x8f) return many(t & 0x0f, pos + 1, 2);
+  if (t >= 0x90 && t <= 0x9f) return many(t & 0x0f, pos + 1, 1);
+  if (t >= 0xa0 && t <= 0xbf) return pos + 1 + (t & 0x1f);
+  switch (t) {
+    case 0xc4: case 0xd9: return pos + 2 + u8(pos + 1);
+    case 0xc5: case 0xda: return pos + 3 + u16(pos + 1);
+    case 0xc6: case 0xdb: return pos + 5 + u32(pos + 1);
+    case 0xca: return pos + 5;
+    case 0xcb: return pos + 9;
+    case 0xcc: case 0xd0: return pos + 2;
+    case 0xcd: case 0xd1: return pos + 3;
+    case 0xce: case 0xd2: return pos + 5;
+    case 0xcf: case 0xd3: return pos + 9;
+    case 0xdc: return many(u16(pos + 1), pos + 3, 1);
+    case 0xdd: return many(u32(pos + 1), pos + 5, 1);
+    case 0xde: return many(u16(pos + 1), pos + 3, 2);
+    case 0xdf: return many(u32(pos + 1), pos + 5, 2);
+    case 0xd4: return pos + 3; case 0xd5: return pos + 4; case 0xd6: return pos + 6; case 0xd7: return pos + 10; case 0xd8: return pos + 18;
+    case 0xc7: return pos + 3 + u8(pos + 1);
+    case 0xc8: return pos + 4 + u16(pos + 1);
+    case 0xc9: return pos + 6 + u32(pos + 1);
+  }
+  throw new Error(`msgpack: unknown type 0x${t.toString(16)} at ${pos}`);
+}
+
+/** [start, end) of the value at a path below the tone map, e.g. [10, 10, 3, 2]. */
+function spanOf(blob, path) {
+  let pos = skip(blob, skip(blob, 0)); // past the magic and the section table
+  for (const key of path) {
+    const t = blob[pos];
+    let n, at;
+    if (t >= 0x80 && t <= 0x8f) { n = t & 0x0f; at = pos + 1; }
+    else if (t === 0xde) { n = (blob[pos + 1] << 8) | blob[pos + 2]; at = pos + 3; }
+    else if (t >= 0x90 && t <= 0x9f) { n = t & 0x0f; at = pos + 1; if (key >= n) throw new Error("path not in document"); for (let i = 0; i < key; i++) at = skip(blob, at); pos = at; continue; }
+    else if (t === 0xdc) { n = (blob[pos + 1] << 8) | blob[pos + 2]; at = pos + 3; if (key >= n) throw new Error("path not in document"); for (let i = 0; i < key; i++) at = skip(blob, at); pos = at; continue; }
+    else throw new Error("path runs into a scalar");
+    let found = -1;
+    for (let i = 0; i < n; i++) {
+      const kEnd = skip(blob, at), k = blob[at] <= 0x7f ? blob[at] : blob[at] === 0xcc ? blob[at + 1] : blob[at] === 0xcd ? (blob[at + 1] << 8) | blob[at + 2] : NaN;
+      if (k === key) { found = kEnd; break; }
+      at = skip(blob, kEnd);
+    }
+    if (found < 0) throw new Error(`key ${key} not in document`);
+    pos = found;
+  }
+  return [pos, skip(blob, pos)];
+}
+
+/** The blob with the bytes [start, end) replaced, and the section table shifted to match. */
+function splice(blob, start, end, bytes) {
+  const delta = bytes.length - (end - start);
+  const out = new Uint8Array(blob.length + delta);
+  out.set(blob.subarray(0, start)); out.set(bytes, start); out.set(blob.subarray(end), start + bytes.length);
+  const [, table] = decodeAll(blob), dv = new DataView(out.buffer);
+  for (let off = table.start; off + 4 <= table.end; off += 4) {
+    const v = dv.getUint32(off, true);
+    if (v > start) dv.setUint32(off, v + delta, true);
+  }
+  return out;
+}
+
+/**
+ * Copies one snapshot's state - block on/off, controlled values, footswitch
+ * states - over another's, keeping the target's name, colour and tempo.
+ * Neither may be the active snapshot: its live state is in the slots, not its entry.
+ */
+export function copySnapshotBlob(blob, from, to) {
+  for (const key of [1, 2, 3]) {
+    const [s, e] = spanOf(blob, [10, 10, from, key]);
+    const bytes = blob.slice(s, e);
+    const [ts, te] = spanOf(blob, [10, 10, to, key]);
+    blob = splice(blob, ts, te, bytes);
+  }
+  return blob;
+}

@@ -380,6 +380,36 @@ export class HelixSession {
     const multi = stream.length > T.chunk;
     const base = st.peerAck;
     let started = false, sent = 0;
+    if (multi && this.pipe.burst) {
+      // The bridge paces a burst itself against the Helix's acks, one USB round
+      // trip per frame instead of one Wi-Fi round trip: send the frames in
+      // groups of up to 64 (4 KB, the bridge's burst buffer).
+      try {
+        let group = [];
+        const flushGroup = async () => {
+          if (!group.length) return;
+          const n = group.reduce((a, f) => a + f.length, 0), out = new Uint8Array(n);
+          let o = 0; for (const f of group) { out.set(f, o); o += f.length; }
+          group = [];
+          await this._write(out); started = true;
+          await this._readAvailable(5);
+        };
+        for (let off = 0; off < stream.length; off += T.chunk) {
+          const chunk = stream.subarray(off, off + T.chunk);
+          const [seq, ack] = this._tick(c);
+          const payload = new Uint8Array(8 + chunk.length);
+          payload.set(chanHeader(seq, H_DATA, ack)); payload.set(chunk, 8);
+          group.push(frame(c.device, c.host, payload));
+          this._markAcked(c);
+          if (group.length === 64) await flushGroup();
+        }
+        await flushGroup();
+        return;
+      } catch (e) {
+        if (started) this._poison(`a transfer failed part-way through (${e.message}); power-cycle the Helix`);
+        throw e;
+      }
+    }
     try {
       for (let off = 0; off < stream.length; off += T.chunk) {
         const chunk = stream.subarray(off, off + T.chunk);
@@ -447,6 +477,7 @@ function wire(value, isFloat) {
 /** A pipe over the bridge's WebSocket: one binary message per USB transfer. */
 export class WSPipe {
   constructor(ws) {
+    this.burst = true; // the bridge accepts several frames per message
     this.ws = ws; this.inbox = []; this.waiter = null; this.error = null;
     ws.binaryType = "arraybuffer";
     ws.addEventListener("message", (e) => {

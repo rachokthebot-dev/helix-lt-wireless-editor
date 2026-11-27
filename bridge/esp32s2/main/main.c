@@ -118,10 +118,11 @@ static void serve_tcp(int fd)
     uint8_t head[4];
     while (recv_all(fd, head, 4)) {
         uint32_t n = head[0] | head[1] << 8 | head[2] << 16 | (uint32_t)head[3] << 24;
-        if (n > OUT_MAX) { ESP_LOGE(TAG, "frame of %lu bytes is too large", (unsigned long)n); break; }
-        uint8_t *out = usb_out_buffer();
+        static uint8_t burst[BURST_MAX];
+        if (n > BURST_MAX) { ESP_LOGE(TAG, "message of %lu bytes is too large", (unsigned long)n); break; }
+        uint8_t *out = n > 64 ? burst : usb_out_buffer();
         if (!recv_all(fd, out, n)) break;
-        if (n && usb_session_write(out, n, 5000) != 0) { ESP_LOGE(TAG, "USB write failed"); break; }
+        if (n && (n > 64 ? usb_session_write_burst(out, n) : usb_session_write(out, n, 5000)) != 0) { ESP_LOGE(TAG, "USB write failed"); break; }
         writes++;
         if (usb_session_failed) break;
     }

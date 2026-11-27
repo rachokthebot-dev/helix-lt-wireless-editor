@@ -9,6 +9,7 @@
 #include "esp_intr_alloc.h"
 #include "usb/usb_host.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "bridge.h"
 
 static const char *TAG = "usb";
@@ -55,7 +56,7 @@ static void client_cb(const usb_host_client_event_msg_t *msg, void *arg)
 // stop answering until power-cycled. So the bridge follows each channel's
 // sequence and ack numbers and, if a client leaves a channel open, closes it
 // the way HX Edit quits: an ack, then a bare HELLO.
-typedef struct { uint16_t dev, host, next_seq; uint32_t ack; bool open; } chan_t;
+typedef struct { uint16_t dev, host, next_seq; uint32_t ack; volatile uint32_t peer_ack; bool open; } chan_t;
 static chan_t s_ch[4];
 
 static chan_t *chan(uint16_t dev, bool create)
@@ -84,9 +85,12 @@ static void note_frames(const uint8_t *b, size_t n, bool from_host)
                 c->ack = p[4] | p[5] << 8 | p[6] << 16 | (uint32_t)p[7] << 24;
                 if (type == 0x02) c->open = flags == 0x28; // HELLO: opening (handshake flag) or closing
             }
-        } else if (type & 0x04) {
+        } else {
             chan_t *c = chan(src, false);
-            if (c) c->ack += len - 8;                // data the client has not acknowledged yet
+            if (c) {
+                c->peer_ack = p[4] | p[5] << 8 | p[6] << 16 | (uint32_t)p[7] << 24; // how much of our data it has taken
+                if (type & 0x04) c->ack += len - 8;  // data the client has not acknowledged yet
+            }
         }
         pos += (8 + len + 3) & ~(size_t)3;
     }
@@ -310,6 +314,30 @@ int usb_session_write(const uint8_t *data, size_t len, uint32_t timeout_ms)
         return -1;
     }
     return s_out->status == USB_TRANSFER_STATUS_COMPLETED ? 0 : -1;
+}
+
+// A burst: several host frames in one message from the client (a long stream
+// message, already chunked into 64-byte frames). Each goes out as its own
+// transfer, and the next waits until the Helix has acknowledged the data of
+// the one before - the pacing that over Wi-Fi would cost a round trip per frame.
+int usb_session_write_burst(const uint8_t *buf, size_t n)
+{
+    size_t pos = 0;
+    while (n - pos >= 8) {
+        size_t len = buf[pos] | buf[pos + 1] << 8 | buf[pos + 2] << 16, total = (8 + len + 3) & ~(size_t)3;
+        if (pos + 8 + len > n || len < 8) return -1;
+        if (total > n - pos) total = n - pos;
+        uint16_t dst = buf[pos + 4] | buf[pos + 5] << 8, type = buf[pos + 10] << 8 | buf[pos + 11];
+        chan_t *c = chan(dst, true);
+        uint32_t before = c ? c->peer_ack : 0;
+        if (usb_session_write(buf + pos, total, 5000) != 0) return -1;
+        if (c && (type & 0x04) && len > 8 && pos + total < n) {
+            int64_t give_up = esp_timer_get_time() + 1500000;
+            while ((uint32_t)(c->peer_ack - before) < len - 8 && esp_timer_get_time() < give_up && !usb_session_failed) vTaskDelay(1);
+        }
+        pos += total;
+    }
+    return pos == n ? 0 : -1;
 }
 
 void usb_session_close(void)
