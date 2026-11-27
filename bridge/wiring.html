@@ -1,0 +1,377 @@
+<title>Helix Wi-Fi Bridge Wiring</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: bench wiring drawing first (what gets built now), then the pedalboard power swap, then wire list, parts and bring-up */
+:root {
+  --bg: #f6f7f5;
+  --fg: #1c211e;
+  --muted: #5d6862;
+  --line: #cfd6d1;
+  --board: #e3e9e2;
+  --hole: #bcc7bf;
+  --chip: #ffffff;
+  --v5: #d0342c;
+  --v9: #e07b16;
+  --dp: #1f9d55;
+  --wifi: #2f6fd6;
+  --warn-bg: #fdecea;
+  --display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #151917; --fg: #e6ebe7; --muted: #9aa69f; --line: #34403a; --board: #1f2723; --hole: #36433c; --chip: #252e29;
+  --v5: #ff6b61; --v9: #f5a050; --dp: #4cd18a; --wifi: #6fa3ff; --warn-bg: #3a1f1d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #151917; --fg: #e6ebe7; --muted: #9aa69f; --line: #34403a; --board: #1f2723; --hole: #36433c; --chip: #252e29;
+  --v5: #ff6b61; --v9: #f5a050; --dp: #4cd18a; --wifi: #6fa3ff; --warn-bg: #3a1f1d; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--body); line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 32px 56px; }
+main { max-width: 1120px; margin: 0 auto; display: grid; gap: 40px; }
+h1, h2 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.25rem; }
+.lede { color: var(--muted); max-width: 70ch; margin: 8px 0 0; }
+header { display: grid; gap: 4px; }
+.eyebrow { font-family: var(--mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+section { display: grid; gap: 14px; min-width: 0; }
+.scroll { overflow-x: auto; }
+figure { margin: 0; display: grid; gap: 10px; }
+figure svg { width: 100%; min-width: 860px; height: auto; display: block; }
+figcaption { color: var(--muted); font-size: 0.9rem; max-width: 82ch; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+td code, p code, li code { font-family: var(--mono); font-size: 0.85em; }
+.sw { display: inline-block; width: 26px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
+.sw-red { background: var(--v5); } .sw-orange { background: var(--v9); } .sw-black { background: var(--fg); }
+.sw-green { background: var(--dp); } .sw-white { background: #fff; box-shadow: 0 0 0 1.5px var(--fg) inset; }
+.warn { background: var(--warn-bg); border-left: 4px solid var(--v5); padding: 12px 16px; border-radius: 4px; }
+.warn p { margin: 0; }
+ol { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; max-width: 82ch; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 40px; }
+.two > * { min-width: 0; }
+</style>
+
+<main>
+<header>
+  <span class="eyebrow">HX Edit for iPad · USB-to-Wi-Fi bridge · rev B · ESP32-S2-Saola-1</span>
+  <h1>Helix Wi-Fi Bridge Wiring</h1>
+  <p class="lede">The ESP32-S2 hosts the Helix LT on its native USB pins (GPIO19 and GPIO20) and relays every USB transfer over Wi-Fi on TCP port 7349. Its own micro-USB port stays free for power, flashing and logs. Four wires to a USB-A socket are the whole circuit.</p>
+</header>
+
+<section>
+<h2>Bench wiring: build this first</h2>
+<div class="scroll">
+<figure>
+<svg viewBox="0 0 1120 560" role="img" aria-label="Bench wiring with header pin numbers. The Mac powers the Saola-1 through its micro-USB port. Header J2 pin 20 (labelled 5V) goes to USB-A pin 1 VBUS. Header J3 pin 20 (labelled 19) goes to USB-A pin 2 D minus, J3 pin 19 (labelled 20) to USB-A pin 3 D plus, and J3 pin 1 (labelled G) to USB-A pin 4 GND. A USB A-to-B cable connects the socket to the Helix LT. The Saola reaches an iPad or the Mac over Wi-Fi on TCP port 7349." font-family="Inter, system-ui, sans-serif" font-size="12">
+  <defs>
+    <pattern id="holesA" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="8" cy="8" r="1.6" fill="var(--hole)"/></pattern>
+    <marker id="arrA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+    <marker id="arrWA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--wifi)"/></marker>
+  </defs>
+  <g style="color: var(--fg)">
+  <rect x="160" y="24" width="740" height="476" rx="10" fill="var(--board)" stroke="var(--line)" stroke-width="1.5"/>
+  <rect x="160" y="24" width="740" height="476" rx="10" fill="url(#holesA)"/>
+  <text x="176" y="46" font-family="JetBrains Mono, monospace" font-size="11" fill="var(--muted)" letter-spacing="1">BREADBOARD OR MATRIX BOARD</text>
+
+  <!-- Mac and cable -->
+  <rect x="16" y="214" width="120" height="80" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="76" y="244" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" font-size="14" fill="currentColor">Mac</text>
+  <text x="76" y="262" text-anchor="middle" font-size="11" fill="var(--muted)">5 V power</text>
+  <text x="76" y="278" text-anchor="middle" font-size="11" fill="var(--muted)">flash + serial log</text>
+  <line x1="136" y1="254" x2="220" y2="254" stroke="var(--muted)" stroke-width="6" stroke-linecap="round"/>
+  <text x="150" y="244" font-size="10.5" fill="var(--muted)">micro-USB</text>
+
+  <!-- Saola -->
+  <rect x="222" y="150" width="390" height="180" rx="8" fill="var(--chip)" stroke="currentColor" stroke-width="2"/>
+  <rect x="222" y="236" width="18" height="36" rx="3" fill="var(--board)" stroke="currentColor" stroke-width="1.5"/>
+  <rect x="478" y="200" width="122" height="88" rx="4" fill="var(--board)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="539" y="240" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="currentColor">ESP32-S2</text>
+  <text x="539" y="256" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10.5" fill="currentColor">WROOM</text>
+  <text x="360" y="236" text-anchor="middle" font-weight="700" font-size="15" font-family="Space Grotesk, Inter, sans-serif" fill="currentColor">ESP32-S2-Saola-1</text>
+  <text x="360" y="256" text-anchor="middle" font-size="11" fill="var(--muted)">USB port end on the left</text>
+  <text x="606" y="196" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="var(--muted)">J2</text>
+  <text x="606" y="296" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="10" font-weight="600" fill="var(--muted)">J3</text>
+  <text x="620" y="145" font-size="9.5" fill="var(--muted)">← header pin no.</text>
+  <text x="620" y="342" font-size="9.5" fill="var(--muted)">← header pin no.</text>
+  <text x="620" y="182" font-size="9.5" fill="var(--muted)">← silkscreen</text>
+  <text x="620" y="305" font-size="9.5" fill="var(--muted)">← silkscreen</text>
+
+
+  <!-- wires -->
+  <!-- 5V: J2-20 over the top, around the USB end, hop over the Mac cable, into J1-1 -->
+  <path d="M262,157 V110 H196 V244 A10,10 0 0 0 196,264 V396 H245 V420" fill="none" stroke="var(--v5)" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- D-: J3-20 straight down to J1-2 -->
+  <line x1="262" y1="323" x2="262" y2="420" stroke="currentColor" stroke-width="5"/>
+  <line x1="262" y1="323" x2="262" y2="420" stroke="#ffffff" stroke-width="2.6"/>
+  <!-- D+: J3-19 straight down to J1-3 -->
+  <line x1="279" y1="323" x2="279" y2="420" stroke="var(--dp)" stroke-width="3.5"/>
+  <!-- GND: J3-1 down, left, into J1-4 -->
+  <polyline points="585,323 585,380 296,380 296,420" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round"/>
+  <polyline points="585,323 585,380 296,380 296,420" fill="none" stroke="#1a1a1a" stroke-width="2.6" stroke-linejoin="round"/>
+
+  <g font-family="JetBrains Mono, monospace" paint-order="stroke" stroke-linejoin="round">
+    <rect x="581" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="585" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">1</text>
+    <text stroke="none" x="585" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">3V3</text>
+    <rect x="580" y="313" width="10" height="10" fill="#1a1a1a" stroke="currentColor" stroke-width="1"/>
+    <text stroke="none" x="585" y="305" font-size="8.5" fill="currentColor" font-weight="700" text-anchor="middle">G</text>
+    <text stroke="var(--board)" stroke-width="3" x="585" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">1</text>
+    <rect x="564" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="568" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">2</text>
+    <text stroke="none" x="568" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">0</text>
+    <rect x="564" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="568" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">RST</text>
+    <text stroke="var(--board)" stroke-width="3" x="568" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">2</text>
+    <rect x="547" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="551" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">3</text>
+    <text stroke="none" x="551" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">1</text>
+    <rect x="547" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="551" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">46</text>
+    <text stroke="var(--board)" stroke-width="3" x="551" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">3</text>
+    <rect x="530" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="534" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">4</text>
+    <text stroke="none" x="534" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">2</text>
+    <rect x="530" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="534" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">45</text>
+    <text stroke="var(--board)" stroke-width="3" x="534" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">4</text>
+    <rect x="513" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="517" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">5</text>
+    <text stroke="none" x="517" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">3</text>
+    <rect x="513" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="517" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">44</text>
+    <text stroke="var(--board)" stroke-width="3" x="517" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">5</text>
+    <rect x="496" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="500" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">6</text>
+    <text stroke="none" x="500" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">4</text>
+    <rect x="496" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="500" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">43</text>
+    <text stroke="var(--board)" stroke-width="3" x="500" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">6</text>
+    <rect x="479" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="483" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">7</text>
+    <text stroke="none" x="483" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">5</text>
+    <rect x="479" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="483" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">42</text>
+    <text stroke="var(--board)" stroke-width="3" x="483" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">7</text>
+    <rect x="462" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="466" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">8</text>
+    <text stroke="none" x="466" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">6</text>
+    <rect x="462" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="466" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">41</text>
+    <text stroke="var(--board)" stroke-width="3" x="466" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">8</text>
+    <rect x="445" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="449" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">9</text>
+    <text stroke="none" x="449" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">7</text>
+    <rect x="445" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="449" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">40</text>
+    <text stroke="var(--board)" stroke-width="3" x="449" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">9</text>
+    <rect x="428" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="432" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">10</text>
+    <text stroke="none" x="432" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">8</text>
+    <rect x="428" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="432" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">39</text>
+    <text stroke="var(--board)" stroke-width="3" x="432" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">10</text>
+    <rect x="411" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="415" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">11</text>
+    <text stroke="none" x="415" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">9</text>
+    <rect x="411" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="415" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">38</text>
+    <text stroke="var(--board)" stroke-width="3" x="415" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">11</text>
+    <rect x="394" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="398" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">12</text>
+    <text stroke="none" x="398" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">10</text>
+    <rect x="394" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="398" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">37</text>
+    <text stroke="var(--board)" stroke-width="3" x="398" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">12</text>
+    <rect x="377" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="381" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">13</text>
+    <text stroke="none" x="381" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">11</text>
+    <rect x="377" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="381" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">36</text>
+    <text stroke="var(--board)" stroke-width="3" x="381" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">13</text>
+    <rect x="360" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="364" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">14</text>
+    <text stroke="none" x="364" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">12</text>
+    <rect x="360" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="364" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">35</text>
+    <text stroke="var(--board)" stroke-width="3" x="364" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">14</text>
+    <rect x="343" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="347" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">15</text>
+    <text stroke="none" x="347" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">13</text>
+    <rect x="343" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="347" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">34</text>
+    <text stroke="var(--board)" stroke-width="3" x="347" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">15</text>
+    <rect x="326" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="330" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">16</text>
+    <text stroke="none" x="330" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">14</text>
+    <rect x="326" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="330" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">33</text>
+    <text stroke="var(--board)" stroke-width="3" x="330" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">16</text>
+    <rect x="309" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="313" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">17</text>
+    <text stroke="none" x="313" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">15</text>
+    <rect x="309" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="313" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">26</text>
+    <text stroke="var(--board)" stroke-width="3" x="313" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">17</text>
+    <rect x="292" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="296" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">18</text>
+    <text stroke="none" x="296" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">16</text>
+    <rect x="292" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="296" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">21</text>
+    <text stroke="var(--board)" stroke-width="3" x="296" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">18</text>
+    <rect x="275" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="279" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">19</text>
+    <text stroke="none" x="279" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">17</text>
+    <rect x="274" y="313" width="10" height="10" fill="var(--dp)" stroke="currentColor" stroke-width="1"/>
+    <text stroke="none" x="279" y="305" font-size="8.5" fill="currentColor" font-weight="700" text-anchor="middle">20</text>
+    <text stroke="var(--board)" stroke-width="3" x="279" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">19</text>
+    <rect x="257" y="157" width="10" height="10" fill="var(--v5)"/>
+    <text stroke="var(--board)" stroke-width="3" x="262" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">20</text>
+    <text stroke="none" x="262" y="182" font-size="8.5" fill="currentColor" font-weight="700" text-anchor="middle">5V</text>
+    <rect x="257" y="313" width="10" height="10" fill="#ffffff" stroke="currentColor" stroke-width="1"/>
+    <text stroke="none" x="262" y="305" font-size="8.5" fill="currentColor" font-weight="700" text-anchor="middle">19</text>
+    <text stroke="var(--board)" stroke-width="3" x="262" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">20</text>
+    <rect x="241" y="158" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="var(--board)" stroke-width="3" x="245" y="145" font-size="8.5" fill="var(--muted)" text-anchor="middle">21</text>
+    <text stroke="none" x="245" y="182" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">G</text>
+    <rect x="241" y="314" width="8" height="8" fill="none" stroke="var(--muted)"/>
+    <text stroke="none" x="245" y="305" font-size="8.5" fill="var(--muted)" font-weight="400" text-anchor="middle">18</text>
+    <text stroke="var(--board)" stroke-width="3" x="245" y="342" font-size="8.5" fill="var(--muted)" text-anchor="middle">21</text>
+  </g>
+
+  <!-- J1 USB-A socket, pins facing up -->
+  <rect x="226" y="420" width="90" height="60" rx="5" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <g font-family="JetBrains Mono, monospace" font-size="9.5" text-anchor="middle" fill="currentColor" font-weight="600">
+    <text x="245" y="434">1</text><text x="262" y="434">2</text><text x="279" y="434">3</text><text x="296" y="434">4</text>
+  </g>
+  <text x="271" y="452" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" fill="currentColor">J1 USB-A</text>
+  <text x="271" y="470" text-anchor="middle" font-size="9.5" fill="var(--muted)">VBUS D− D+ GND</text>
+  <g font-family="JetBrains Mono, monospace" font-size="10" fill="var(--muted)">
+    <text x="330" y="420">J2-20 5V → J1-1 VBUS (red)</text>
+    <text x="330" y="372">J3-1 G → J1-4 GND (black)</text>
+    <text x="330" y="402">J3-20 "19" → J1-2 D− (white) · J3-19 "20" → J1-3 D+ (green)</text>
+  </g>
+
+  <!-- Helix -->
+  <rect x="960" y="430" width="144" height="100" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="1032" y="462" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" font-size="14" fill="currentColor">Helix LT</text>
+  <text x="1032" y="482" text-anchor="middle" font-size="11" fill="var(--muted)">USB-B port</text>
+  <text x="1032" y="500" text-anchor="middle" font-size="11" fill="var(--muted)">0e41:424a · self-powered</text>
+  <polyline points="271,480 271,530 956,530" fill="none" stroke="currentColor" stroke-width="3.5" marker-end="url(#arrA)"/>
+  <text x="620" y="522" text-anchor="middle" font-size="10.5" fill="var(--muted)">USB A→B cable</text>
+
+  <!-- Wi-Fi client -->
+  <rect x="960" y="206" width="144" height="76" rx="10" fill="var(--chip)" stroke="var(--wifi)" stroke-width="1.5"/>
+  <text x="1032" y="236" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" font-size="14" fill="currentColor">iPad or Mac</text>
+  <text x="1032" y="256" text-anchor="middle" font-size="11" fill="var(--muted)">app · sim · hxcli</text>
+  <line x1="600" y1="244" x2="956" y2="244" stroke="var(--wifi)" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#arrWA)" marker-start="url(#arrWA)"/>
+  <text x="790" y="234" text-anchor="middle" font-size="11" fill="var(--wifi)" font-weight="600">Wi-Fi · TCP :7349</text>
+  </g>
+</svg>
+<figcaption>Header pin numbers follow Espressif's Saola-1 v1.2 pin tables: J2 runs 1 (3V3) to 21 (G), and J3 runs 1 (G) to 21 (GPIO18), so pin 1 of both headers sits at the same end. The silkscreen shows GPIO numbers, which is why J3 pin 20 reads "19" and J3 pin 19 reads "20". To orient the board, find the 5V pin: it's J2 pin 20, second from the end. The pins straight across from it, on the other header, are 18, 19 and 20. If the 5V pin isn't at the micro-USB end of your board, read the drawing mirrored; the pin numbers still hold. The red 5V wire hops over the Mac cable only in the drawing.</figcaption>
+</figure>
+</div>
+</section>
+
+<section>
+<h2>Pedalboard power: what changes</h2>
+<div class="scroll">
+<figure>
+<svg viewBox="0 0 1120 230" role="img" aria-label="Pedalboard power: the Mac's micro-USB cable is removed. A 9 V center-negative pedal supply feeds a DC jack, a 1N5819 diode and a 5 V regulator, whose output drives the Saola's 5V pin and the USB-A socket's VBUS. The data wires stay the same." font-family="Inter, system-ui, sans-serif" font-size="12">
+  <defs>
+    <marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker>
+  </defs>
+  <g style="color: var(--fg)">
+  <rect x="16" y="60" width="130" height="72" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="81" y="88" text-anchor="middle" font-weight="600" fill="currentColor">Pedal supply</text>
+  <text x="81" y="106" text-anchor="middle" fill="var(--muted)">9 V DC, ≥ 200 mA</text>
+  <text x="81" y="122" text-anchor="middle" fill="var(--muted)">center −</text>
+  <line x1="146" y1="96" x2="200" y2="96" stroke="var(--v9)" stroke-width="4"/>
+
+  <rect x="200" y="64" width="90" height="64" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="245" y="90" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" fill="currentColor">J2</text>
+  <text x="245" y="106" text-anchor="middle" font-size="10.5" fill="var(--muted)">DC jack 2.1 mm</text>
+  <text x="245" y="120" text-anchor="middle" font-size="10" fill="var(--muted)">sleeve +9 · tip GND</text>
+
+  <line x1="290" y1="96" x2="330" y2="96" stroke="var(--v9)" stroke-width="3"/>
+  <polygon points="330,86 330,106 348,96" fill="currentColor"/>
+  <line x1="349" y1="85" x2="349" y2="107" stroke="currentColor" stroke-width="2.5"/>
+  <line x1="349" y1="96" x2="392" y2="96" stroke="var(--v9)" stroke-width="3"/>
+  <text x="340" y="74" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" fill="currentColor">D1</text>
+  <text x="340" y="126" text-anchor="middle" font-size="10.5" fill="var(--muted)">1N5819</text>
+
+  <rect x="392" y="56" width="160" height="80" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="472" y="86" text-anchor="middle" font-weight="700" font-family="Space Grotesk, Inter, sans-serif" fill="currentColor">U1  5 V regulator</text>
+  <text x="472" y="104" text-anchor="middle" font-size="10.5" fill="var(--muted)">MP1584 set to 5.0 V</text>
+  <text x="472" y="120" text-anchor="middle" font-size="10.5" fill="var(--muted)">or MB102 for a trial</text>
+
+  <line x1="552" y1="96" x2="700" y2="96" stroke="var(--v5)" stroke-width="4"/>
+  <line x1="640" y1="96" x2="640" y2="168" stroke="var(--v5)" stroke-width="3"/>
+  <line x1="700" y1="96" x2="700" y2="168" stroke="var(--v5)" stroke-width="3"/>
+  <circle cx="640" cy="96" r="4" fill="var(--v5)"/>
+  <rect x="590" y="168" width="100" height="44" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="640" y="188" text-anchor="middle" font-weight="600" fill="currentColor">Saola J2-20 5V</text>
+  <text x="640" y="204" text-anchor="middle" font-size="10" fill="var(--muted)">+ GND to rail</text>
+  <rect x="700" y="168" width="100" height="44" rx="6" fill="var(--chip)" stroke="currentColor" stroke-width="1.5"/>
+  <text x="750" y="188" text-anchor="middle" font-weight="600" fill="currentColor">J1 VBUS</text>
+  <text x="750" y="204" text-anchor="middle" font-size="10" fill="var(--muted)">data wires unchanged</text>
+  <text x="626" y="86" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" font-weight="600" fill="var(--v5)">+5 V</text>
+
+  <rect x="860" y="60" width="244" height="72" rx="6" fill="none" stroke="var(--v5)" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="982" y="88" text-anchor="middle" font-weight="600" fill="var(--v5)">Mac micro-USB: unplugged</text>
+  <text x="982" y="106" text-anchor="middle" font-size="10.5" fill="var(--muted)">plug it in only to flash,</text>
+  <text x="982" y="120" text-anchor="middle" font-size="10.5" fill="var(--muted)">and only with the 9 V off</text>
+  </g>
+</svg>
+<figcaption>The bench and pedalboard builds differ only in where 5 V comes from. On the pedalboard the regulator drives the same 5V net that the Mac fed on the bench, so the four data and power wires to J1 never change.</figcaption>
+</figure>
+</div>
+</section>
+
+<div class="warn"><p><strong>One power source at a time.</strong> Espressif's guidance for this board is micro-USB <em>or</em> the 5V pin, never both, so pull the 9 V before plugging the Mac in. And pedal supplies are <em>center-negative</em>: J2's tip is ground. Set U1 to 5.0 V before it touches the Saola.</p></div>
+
+<div class="two">
+<section>
+  <h2>Wire list (bench)</h2>
+  <table>
+    <thead><tr><th>Saola header pin</th><th>Silkscreen</th><th>J1 USB-A pin</th><th>Wire</th></tr></thead>
+    <tbody>
+      <tr><td>J2-20</td><td><code>5V</code></td><td>1 VBUS</td><td><span class="sw sw-red"></span>red</td></tr>
+      <tr><td>J3-20</td><td><code>19</code> (USB D−)</td><td>2 D−</td><td><span class="sw sw-white"></span>white</td></tr>
+      <tr><td>J3-19</td><td><code>20</code> (USB D+)</td><td>3 D+</td><td><span class="sw sw-green"></span>green</td></tr>
+      <tr><td>J3-1</td><td><code>G</code></td><td>4 GND</td><td><span class="sw sw-black"></span>black</td></tr>
+    </tbody>
+  </table>
+  <p style="margin:0;color:var(--muted);font-size:0.9rem">J2-21 (<code>G</code>, next to 5V) is also ground and works in place of J3-1. Pedalboard adds: J2 sleeve → D1 anode, D1 band → U1 IN+, J2 tip → U1 IN− and GND, U1 OUT+ → the 5V net. Optional: 100 µF 10 V across 5V and GND next to J1.</p>
+</section>
+
+<section>
+  <h2>Parts</h2>
+  <table>
+    <thead><tr><th>Ref</th><th>Part</th><th>Have it?</th></tr></thead>
+    <tbody>
+      <tr><td>—</td><td>ESP32-S2-Saola-1, on the Mac now (chip rev v0.0, 4 MB flash)</td><td>yes</td></tr>
+      <tr><td>J1</td><td>USB-A female: a breakout, the female end of a cut USB extension cable, or one socket off the dual-USB-A board (if its pins are reachable)</td><td>check</td></tr>
+      <tr><td>—</td><td>Dupont jumpers or hook-up wire</td><td>yes</td></tr>
+      <tr><td>—</td><td>USB A→B cable to the Helix</td><td>yes</td></tr>
+      <tr><td>J2, D1</td><td>2.1 mm DC jack, 1N5819 (pedalboard only)</td><td>buy</td></tr>
+      <tr><td>U1</td><td>MP1584 buck at 5.0 V (pedalboard only); MB102 module works for a breadboard trial</td><td>MB102: yes</td></tr>
+    </tbody>
+  </table>
+</section>
+</div>
+
+<section>
+  <h2>Bring-up</h2>
+  <ol>
+    <li>Orient the board by its <code>5V</code> pin (J2-20). Wire the four bench wires with the Saola unplugged. Check continuity pin to pin, and that 5V doesn't touch GND, D− or D+.</li>
+    <li>Plug the Saola into the Mac. Measure J1 pin 1 to pin 4: about 5 V (a little less if the board has a diode in the path).</li>
+    <li>I flash the bridge firmware. The first run logs whether the Helix enumerates at full speed and whether its editor interface answers.</li>
+    <li>Plug the Helix's cable into J1 and power the Helix. Then <code>hxcli</code> and the iPad simulator connect to the Saola's address instead of <code>hxrelay</code>.</li>
+    <li>Pedalboard: only after the bench test passes. Trim U1 with nothing attached, then move the 5V net to U1 and unplug the Mac.</li>
+  </ol>
+</section>
+</main>

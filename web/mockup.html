@@ -1,0 +1,787 @@
+<title>Helix Web Editor</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: editor shell. Top bar (connection, preset, file, view, theme, snapshots), preset rail left,
+   wired signal flow centre, inspector below. System fonts only: the page is served offline from
+   the ESP32, so nothing may load from the internet. Light values on :root, dark redefined below. */
+:root {
+  --bg: #eef0f3;
+  --panel: #ffffff;
+  --raised: #e7eaee;
+  --line: #d3d8de;
+  --wire: #8f97a1;
+  --fg: #15181c;
+  --muted: #5d6570;
+  --accent: #b97c06;
+  --accent-ink: #1a1405;
+  --accent-fill: #f2b33d;
+  --ok: #1f9d58;
+  --hot: #e2553a;
+  --cool: #2f7fd6;
+  --shadow: 0 10px 30px rgb(20 24 28 / .14);
+  --glass: rgb(255 255 255 / .55);
+  --glass-strong: rgb(255 255 255 / .78);
+  --glass-edge: rgb(255 255 255 / .7);
+  --glass-hi: rgb(255 255 255 / .9);
+  --glass-line: rgb(20 24 28 / .08);
+  --amb1: rgb(242 179 61 / .30); --amb2: rgb(47 127 214 / .22); --amb3: rgb(224 50 47 / .16);
+  --display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --body: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121315; --panel: #1b1d20; --raised: #25282c; --line: #33373c; --wire: #6c737c; --fg: #e9ebee; --muted: #8d939b;
+  --accent: #f2b33d; --accent-fill: #f2b33d; --ok: #4fd18b; --hot: #ff7a59; --cool: #5aa9ff; --shadow: 0 10px 30px rgb(0 0 0 / .5); --glass: rgb(36 39 44 / .52); --glass-strong: rgb(30 32 36 / .82); --glass-edge: rgb(255 255 255 / .12); --glass-hi: rgb(255 255 255 / .16); --glass-line: rgb(255 255 255 / .06); --amb1: rgb(242 179 61 / .16); --amb2: rgb(47 127 214 / .18); --amb3: rgb(224 50 47 / .14); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121315; --panel: #1b1d20; --raised: #25282c; --line: #33373c; --wire: #6c737c; --fg: #e9ebee; --muted: #8d939b;
+  --accent: #f2b33d; --accent-fill: #f2b33d; --ok: #4fd18b; --hot: #ff7a59; --cool: #5aa9ff; --shadow: 0 10px 30px rgb(0 0 0 / .5); --glass: rgb(36 39 44 / .52); --glass-strong: rgb(30 32 36 / .82); --glass-edge: rgb(255 255 255 / .12); --glass-hi: rgb(255 255 255 / .16); --glass-line: rgb(255 255 255 / .06); --amb1: rgb(242 179 61 / .16); --amb2: rgb(47 127 214 / .18); --amb3: rgb(224 50 47 / .14); color-scheme: dark }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { background: radial-gradient(60% 50% at 8% 0%, var(--amb1), transparent 70%), radial-gradient(50% 45% at 95% 12%, var(--amb2), transparent 70%),
+  radial-gradient(55% 50% at 55% 105%, var(--amb3), transparent 70%), var(--bg); background-attachment: fixed; color: var(--fg); font-family: var(--body); margin: 0; -webkit-tap-highlight-color: transparent; }
+/* Liquid Glass: translucent, blurred, saturated surfaces with a bright top edge and soft depth */
+.glass, .top, .rail, .flow, .inspector, .card2, .menu, .card, .banner { background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 var(--glass-line), 0 8px 28px rgb(0 0 0 / .10); }
+.menu, .card, .toast { background: var(--glass-strong); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus-visible, select:focus-visible, .knob:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+
+/* top bar */
+.top { grid-column: 1 / -1; margin: 10px max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px)); border-radius: 22px; position: relative; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
+  padding-block: 10px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+.conn { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.preset { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.preset .slot { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+.preset .name { font-family: var(--display); font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step, .icon { width: 34px; height: 34px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi); font-size: 16px; display: inline-grid; place-items: center; }
+.icon svg { width: 18px; height: 18px; }
+.icon[disabled] { opacity: .4; cursor: default; }
+.dirty { font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; }
+.spacer { flex: 1; }
+.btn { padding: 8px 16px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi); font-size: 14px; }
+.save { padding: 8px 18px; border-radius: 999px; box-shadow: inset 0 1px 0 rgb(255 255 255 / .55), 0 4px 14px color-mix(in srgb, var(--accent-fill) 35%, transparent); background: var(--accent-fill); color: var(--accent-ink); font-weight: 600; font-size: 14px; }
+.save[disabled] { background: var(--glass); color: var(--muted); cursor: default; box-shadow: inset 0 1px 0 var(--glass-hi); }
+.views { display: inline-flex; background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 999px; padding: 3px; gap: 2px; }
+.views button { padding: 6px 16px; border-radius: 999px; font-size: 13px; color: var(--muted); }
+.views button[aria-pressed="true"] { background: var(--fg); color: var(--bg); font-weight: 600; }
+
+.snaps { display: flex; gap: 4px; overflow-x: auto; width: 100%; padding-bottom: 2px; align-items: center; }
+.snap { flex: 0 0 auto; padding: 7px 14px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); font-size: 13px; color: var(--muted); display: flex; gap: 6px; align-items: baseline; }
+.snap b { font-family: var(--mono); font-weight: 400; font-size: 11px; }
+.snap[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.snapcopy-unused { flex: 0 0 auto; margin-left: 6px; font-size: 12px; color: var(--muted); padding: 7px 10px; border-radius: 8px; border: 1px dashed var(--line); }
+
+/* menu */
+.menuwrap { position: relative; }
+.menu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; min-width: 260px; border-radius: 18px; padding: 6px; display: grid; }
+.menu h4 { margin: 8px 10px 4px; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.menu button { text-align: left; padding: 8px 10px; border-radius: 7px; font-size: 14px; display: flex; justify-content: space-between; gap: 12px; }
+.menu button:hover { background: var(--raised); }
+.menu button span { color: var(--muted); font-family: var(--mono); font-size: 12px; }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
+
+/* rail */
+.rail { margin: 10px 0 10px max(10px, env(safe-area-inset-left, 0px)); border-radius: 20px; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.rail select, .dlg select { padding: 8px 12px; border-radius: 12px; background: var(--glass-strong); color: var(--fg); border: 1px solid var(--line); font: inherit; font-size: 14px; }
+.rail select { margin: 12px; }
+.list { overflow-y: auto; padding: 0 8px 16px; display: grid; gap: 1px; }
+.item { display: grid; grid-template-columns: 38px 1fr; gap: 6px; align-items: baseline; text-align: left; padding: 7px 10px; border-radius: 12px; font-size: 14px; }
+.item span:first-child { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.item.empty span:last-child { color: var(--muted); }
+.prow { position: relative; }
+.prow .item { width: 100%; padding-right: 36px; }
+.more { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 28px; height: 28px; border-radius: 999px; color: var(--muted); opacity: 0; font-size: 18px; line-height: 1; }
+.more:hover { background: var(--glass-strong); color: var(--fg); }
+.prow:hover .more, .prow:focus-within .more, .prow.cur .more { opacity: 1; }
+@media (hover: none) { .more { opacity: 1; } }
+.item.cutting span, .snap.cutting { opacity: .45; font-style: italic; }
+.snapmore { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); color: var(--muted); font-size: 18px; }
+.ctx { position: fixed; z-index: 45; min-width: 220px; }
+.ctx button.danger { color: var(--hot); }
+.ctx button[disabled] { color: var(--muted); opacity: .5; cursor: default; }
+.ctx button kbd { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.iclose { display: none; }
+.item[aria-current="true"] { background: var(--glass-strong); box-shadow: inset 0 1px 0 var(--glass-hi), inset 3px 0 0 var(--accent); }
+
+/* main */
+.main { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
+  padding-block: 10px 28px; padding-left: 16px; padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.banner { font-size: 12px; color: var(--muted); border-radius: 14px; padding: 8px 12px; margin: 0; }
+#editView { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+/* signal flow */
+.flow { overflow: hidden; border-radius: 22px; min-width: 0; }
+.flow-inner { position: relative; display: grid; gap: 10px; padding: 16px 20px 22px 28px; }
+.flow-inner > svg { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.rowlabel { font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.chain { display: grid; grid-template-columns: repeat(var(--k, 10), minmax(0, 1fr)); gap: 30px 20px; position: relative; z-index: 1; }
+.chain + .rowlabel { margin-top: 24px; }
+.io { height: 84px; display: grid; place-content: center; padding: 6px; border-radius: 14px; border: 1px solid var(--glass-edge); background: var(--glass-strong); box-shadow: inset 0 1px 0 var(--glass-hi); font-size: 12px; color: var(--muted); text-align: center; line-height: 1.25; min-width: 0; }
+.io b { display: block; color: var(--fg); font-weight: 600; }
+.block { --c: #888; min-width: 0; height: 84px; border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 30%, var(--glass-strong)), color-mix(in srgb, var(--c) 16%, var(--glass-strong))); box-shadow: inset 0 1px 0 var(--glass-hi), 0 6px 16px color-mix(in srgb, var(--c) 22%, transparent);
+  border: 2px solid color-mix(in srgb, var(--c) 70%, transparent); display: flex; flex-direction: column; justify-content: space-between; padding: 7px 8px; text-align: left; position: relative; }
+.block .cat { padding-right: 12px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: color-mix(in srgb, var(--c) 72%, var(--fg)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.block .model { font-family: var(--display); font-size: 14.5px; font-weight: 600; line-height: 1.1; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.block .led { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+.block .snapdots { display: flex; gap: 2px; }
+.block .snapdots i { width: 6px; height: 3px; border-radius: 1px; background: var(--line); }
+.block .snapdots i.on { background: var(--c); }
+.block .snapdots i.cur { outline: 1px solid var(--fg); outline-offset: 1px; }
+.block.off { background: var(--glass); border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi); }
+.block.off .model { color: var(--muted); }
+.block.off .led { background: transparent; border: 1.5px solid var(--muted); }
+.block[aria-selected="true"] { outline: 2px solid var(--fg); outline-offset: 3px; }
+
+/* inspector */
+.inspector { min-width: 0; border-radius: 22px; padding: 16px; display: grid; gap: 16px; }
+.ihead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.ihead .cat { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.ihead h2 { margin: 0; font-family: var(--display); font-size: 26px; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi); font-size: 13px; }
+.toggle i { width: 30px; height: 18px; border-radius: 999px; background: var(--line); position: relative; }
+.toggle i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 2px rgb(0 0 0 / .3); transition: transform .15s; }
+.toggle[aria-pressed="true"] i { background: var(--ok); }
+.toggle[aria-pressed="true"] i::after { transform: translateX(12px); }
+.persnap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.persnap button { min-width: 34px; padding: 5px 8px; border-radius: 999px; background: var(--glass); font-family: var(--mono); font-size: 12px; color: var(--muted); border: 1px solid transparent; }
+.persnap button[aria-pressed="true"] { background: color-mix(in srgb, var(--ok) 22%, var(--raised)); color: var(--fg); }
+.persnap button.cur { border-color: var(--fg); }
+.params { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 16px 8px; }
+.param { display: grid; justify-items: center; gap: 4px; }
+.knob { display: grid; justify-items: center; gap: 2px; touch-action: none; user-select: none; cursor: ns-resize; border-radius: 8px; }
+.knob svg { width: 64px; height: 64px; }
+.knob .v { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
+.param .n { font-size: 12px; color: var(--muted); text-align: center; }
+.sbtn { font-size: 10.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); letter-spacing: 0.02em; }
+.sbtn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent-fill) 14%, transparent); }
+.spark { display: flex; gap: 2px; align-items: flex-end; height: 14px; }
+.spark i { width: 6px; background: var(--line); border-radius: 1px; }
+.spark i.cur { background: var(--accent-fill); }
+.sw { padding: 8px 14px; border-radius: 8px; background: var(--raised); font-family: var(--mono); font-size: 13px; min-width: 64px; margin-top: 18px; }
+.sw[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
+
+/* sheets and dialogs */
+.sheet { position: fixed; inset: 0; background: rgb(0 0 0 / .28); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); display: grid; place-items: end center; z-index: 40; }
+.sheet.center { place-items: center; }
+.card { width: min(720px, 100%); max-height: 80%; overflow-y: auto; border-radius: 26px 26px 0 0;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(20px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); display: grid; gap: 12px; }
+.sheet.center .card { width: min(460px, calc(100% - 32px)); border-radius: 26px; padding: 20px; }
+.card h3 { margin: 0; font-family: var(--display); font-size: 22px; }
+.cats { display: flex; gap: 6px; flex-wrap: wrap; }
+.cats button { padding: 6px 10px; border-radius: 999px; background: var(--raised); font-size: 12px; border: 1px solid transparent; }
+.cats button[aria-pressed="true"] { border-color: var(--c); color: color-mix(in srgb, var(--c) 72%, var(--fg)); }
+.models { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.models button { text-align: left; padding: 10px 12px; border-radius: 8px; background: var(--raised); font-size: 14px; }
+.models button[aria-current="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.dlg { display: grid; gap: 12px; font-size: 14px; }
+.dlg label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.dlg .file { font-family: var(--mono); font-size: 13px; background: var(--raised); padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; }
+.dlg .choices { display: grid; gap: 6px; }
+.dlg .choices label { display: flex; gap: 8px; align-items: center; color: var(--fg); font-size: 14px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 50; color: var(--fg); -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%); border: 1px solid var(--glass-edge); padding: 10px 18px; border-radius: 999px; font-size: 14px; box-shadow: var(--shadow); max-width: calc(100% - 32px); }
+
+/* align */
+.align { display: grid; gap: 20px; }
+.align h2 { margin: 0; font-family: var(--display); font-size: 26px; }
+.align .lede { margin: 4px 0 0; color: var(--muted); font-size: 14px; max-width: 70ch; }
+.card2 { border-radius: 22px; padding: 16px; display: grid; gap: 14px; min-width: 0; }
+.card2 h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.meter { display: grid; grid-template-columns: 110px minmax(0, 1fr) 70px 86px; gap: 6px 12px; align-items: center; font-size: 13px; }
+.meter .h { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.meter .nm { display: flex; gap: 6px; align-items: baseline; }
+.meter .nm b { font-family: var(--mono); font-weight: 400; color: var(--muted); font-size: 11px; }
+.track { position: relative; height: 22px; background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 999px; }
+.track .zero { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--muted); }
+.track .bar { position: absolute; top: 3px; height: 14px; border-radius: 999px; background: var(--fg); opacity: .8; }
+.track .bar.hot { background: var(--hot); opacity: 1; } .track .bar.quiet { background: var(--cool); opacity: 1; }
+.track .tgt { position: absolute; top: -4px; bottom: -4px; width: 0; border-left: 2px dashed var(--accent); }
+.meter .db { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.role { padding: 5px 10px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); font-size: 12px; text-align: center; }
+.role[aria-pressed="true"] { background: color-mix(in srgb, var(--accent-fill) 25%, var(--raised)); color: var(--accent); }
+.changes { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.changes li { display: grid; grid-template-columns: 90px minmax(0,1fr) auto; gap: 10px; align-items: baseline; padding: 9px 14px; border-radius: 14px; background: var(--glass); border: 1px solid var(--glass-edge); }
+.changes li span:first-child { color: var(--muted); font-size: 12px; }
+.changes li .delta { font-family: var(--mono); color: var(--accent); }
+.changes li.warn { box-shadow: inset 3px 0 0 var(--hot); }
+.rowbtns { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 14px; height: 0; border-top: 2px dashed var(--accent); vertical-align: middle; margin-right: 6px; }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .rail { margin: 10px max(10px, env(safe-area-inset-left, 0px)) 0; flex-direction: row; align-items: center; }
+  .rail select { flex: 1; margin: 8px 16px; }
+  .list { display: none; }
+  .preset .name { font-size: 20px; }
+  .main { padding-left: max(16px, env(safe-area-inset-left, 0px)); }
+  .meter { grid-template-columns: 84px minmax(0,1fr) 58px; } .meter .rolecol { display: none; }
+  .inspector { position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; max-height: 78%; overflow-y: auto; border-radius: 26px 26px 0 0; background: var(--glass-strong);
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateY(105%); transition: transform .25s ease; }
+  .inspector.open { transform: none; }
+  .iclose { display: inline-grid; margin-left: auto; }
+}
+@media (prefers-reduced-transparency: reduce) { .top, .rail, .flow, .inspector, .card2, .menu, .card, .banner, .toast { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (prefers-reduced-motion: reduce) { .toggle i::after { transition: none; } }
+</style>
+
+<div class="app">
+  <header class="top">
+    <div class="conn"><span class="dot" aria-hidden="true"></span><span>Helix LT · helixbridge.local · 14 ms</span></div>
+    <div class="preset">
+      <button class="step" id="prev" aria-label="Previous preset">‹</button>
+      <span class="slot" id="slotLabel">01A</span>
+      <span class="name" id="presetName">Gig</span>
+      <button class="step" id="next" aria-label="Next preset">›</button>
+    </div>
+    <div class="menuwrap">
+      <button class="btn" id="fileBtn" aria-haspopup="true" aria-expanded="false">File</button>
+      <div class="menu" id="fileMenu" role="menu" hidden>
+        <h4>Setlist</h4>
+        <button data-act="imp-setlist">Import setlist… <span>.hls</span></button>
+        <button data-act="exp-setlist">Export this setlist <span>.hls</span></button>
+        <hr><h4>Preset</h4>
+        <button data-act="imp-preset">Import preset into a slot… <span>.hlx</span></button>
+        <button data-act="exp-preset">Export this preset <span>.hlx</span></button>
+        <hr><h4>Snapshot</h4>
+        <button data-act="imp-snap">Import a snapshot from a preset… <span>.hlx</span></button>
+        <button data-act="exp-snap">Export current snapshot <span>.hlx</span></button>
+      </div>
+    </div>
+    <div class="views" role="group" aria-label="View"><button id="vEdit" aria-pressed="true">Edit</button><button id="vAlign" aria-pressed="false">Align</button></div>
+    <span class="dirty" id="dirty" hidden>edited</span>
+    <span class="spacer"></span>
+    <button class="icon" id="undoBtn" aria-label="Undo" title="Undo (⌘Z)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button class="icon" id="redoBtn" aria-label="Redo" title="Redo (⇧⌘Z)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+    <button class="icon" id="themeBtn" aria-label="Switch to light mode"></button>
+    <button class="save" id="save" disabled>Save</button>
+    <div class="snaps" id="snaps" role="group" aria-label="Snapshots"></div>
+  </header>
+
+  <aside class="rail">
+    <select id="setlist" aria-label="Setlist"></select>
+    <nav class="list" id="presetList" aria-label="Presets"></nav>
+  </aside>
+
+  <main class="main">
+    <div id="editView">
+      <p class="banner">Mockup with your Helix LT's 01A Gig preset. It edits presets that already exist: knobs, block on/off, and snapshots; blocks and models stay as they are. Right-click a preset or snapshot (or use its ⋯) to copy, cut, paste, rename or delete it. Nothing talks to the device yet, and exports don't write files.</p>
+      <div class="flow"><div class="flow-inner" id="flow"></div></div>
+      <section class="inspector" id="inspector" aria-live="polite"></section>
+    </div>
+    <div id="alignView" class="align" hidden>
+      <div><h2>Align volume</h2>
+        <p class="lede">Evens out the jump between snapshots, the way SoundPath's Align Gain does. Rhythm snapshots match Clean; snapshots you mark as Solo sit above it. Only the amp's Channel Volume and a boost's Level are changed, never Drive or tone knobs.</p></div>
+      <section class="card2">
+        <div class="rowbtns" style="justify-content:space-between"><h3>Snapshots · estimated loudness vs Clean</h3>
+          <div class="legend"><span><i></i>target</span><span>estimated from block settings, not measured</span></div></div>
+        <div class="meter" id="meter"></div>
+      </section>
+      <section class="card2">
+        <h3>Proposed changes</h3>
+        <ul class="changes" id="changes"></ul>
+        <div class="rowbtns"><button class="save" id="applyAlign">Apply to edit buffer</button><button class="btn" id="soloMode">Solo lift: +3 dB</button>
+          <span class="hint" id="alignNote">Nothing is saved until you press Save.</span></div>
+      </section>
+      <section class="card2">
+        <h3>Across presets · Halloween 26 v1</h3>
+        <p class="hint">Sets each preset's Output block level so presets land at the same volume when you switch between them on stage.</p>
+        <div class="meter" id="presetMeter"></div>
+        <div class="rowbtns"><button class="btn" id="applyPresets">Match 10 presets to 01A Gig</button></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<div class="sheet center" id="dialog" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <h3 id="dlgTitle"></h3>
+    <div class="dlg" id="dlgBody"></div>
+    <div class="actions"><button class="btn" id="dlgCancel">Cancel</button><button class="save" id="dlgOk">Import</button></div>
+  </div>
+</div>
+ <div class="menu ctx" id="ctx" role="menu" hidden></div>
+<input type="file" id="filePick" accept=".hlx,.hls,.json" hidden>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const CAT = {
+  Wah: "#A844DB", Dynamics: "#C9B400", EQ: "#B8A51C", Modulation: "#1F9CF0", Distortion: "#F5901E",
+  Amp: "#E0322F", Cab: "#C2413F", Delay: "#2DBE4A", Reverb: "#FF6A1A", "Pitch/Synth": "#AD46E2", Filter: "#9B5BE0", "Volume/Pan": "#38A696",
+};
+// Read from the LT through the bridge on 2026-11-27 (setlist 2, 01A Gig). Per-snapshot states beyond snapshot 1 are illustrative.
+const SHORT = { Distortion: "Dist", Dynamics: "Dyn", Modulation: "Mod", "Pitch/Synth": "Pitch", "Volume/Pan": "Vol" };
+const SETLISTS = ["FACTORY 1", "FACTORY 2", "Halloween 26 v1", "Block party v1", "Anton 10.26 v1", "USER 4", "USER 5", "TEMPLATES"];
+const PRESETS = ["Gig", "Come Out and Pla", "Paranoid 2", "Smells Like Teen", "Immigrant Song", "Seether", "Possum Kingdom", "Sweet Child", "Sweet Child", "Man in the Box"];
+const SNAPSHOTS = ["Clean", "Crunch", "Rhythm", "Solo", "Acoustic", "Solo 2", "BLVD", "No FX"];
+const P = (n, v, kind, vals) => vals ? { n, kind, per: true, vals } : { n, v, kind, per: false };
+const ON = (s) => s.split("").map((c) => c === "1");
+const BLOCKS = [
+  { dsp: 1, cat: "Wah", model: "Fassel", on: ON("00000000"), params: [P("Pedal", 0, "u"), P("Fc Low", 455, "hz"), P("Fc High", 2155, "hz"), P("Mix", 1, "pct"), P("Level", 0, "db")] },
+  { dsp: 1, cat: "Dynamics", model: "LA Studio Comp", on: ON("00001000"), params: [P("Peak Reduction", 1, "u"), P("Gain", .62, "u"), P("Type", false, "sw"), P("Emphasis", .5, "u"), P("Mix", 1, "pct"), P("Level", 9.9, "db")] },
+  { dsp: 1, cat: "EQ", model: "Low/High Shelf", on: ON("11111110"), params: [P("Low Gain", 3, "db"), P("Low Freq", 500, "hz"), P("High Gain", -2, "db"), P("High Freq", 1000, "hz"), P("Level", 10, "db")] },
+  { dsp: 1, cat: "Modulation", model: "Deluxe Phaser", on: ON("00000010"), params: [P("Rate", .2, "u"), P("Depth", .1, "u"), P("Offset", .01, "u"), P("Feedback", .25, "u"), P("Mix", .2, "pct"), P("Level", 0, "db"), P("Tempo Sync", false, "sw")] },
+  { dsp: 1, cat: "Distortion", model: "Scream 808", on: ON("00010100"), params: [P("Gain", 0, "u", [.52, .52, .52, .40, .52, .58, .52, .52]), P("Tone", .65, "u"), P("Level", .67, "u")] },
+  { dsp: 1, cat: "Distortion", model: "Minotaur", on: ON("01000000"), params: [P("Gain", .42, "u"), P("Tone", .53, "u"), P("Level", .57, "u")] },
+  { dsp: 1, cat: "Amp", model: "Placater Clean", on: ON("10001011"), params: [P("Drive", .38, "u"), P("Bass", .5, "u"), P("Treble", .83, "u"), P("Presence", .54, "u"), P("Master", 1, "u"), P("Ch Vol", 0, "u", [1, 1, 1, 1, .9, 1, .95, .8]), P("Sag", .5, "u"), P("Ripple", .5, "u"), P("Bias", .5, "u"), P("Bias X", .5, "u")] },
+  { dsp: 1, cat: "Amp", model: "Placater Dirty", on: ON("01110100"), params: [P("Drive", 0, "u", [.53, .45, .53, .62, .53, .70, .53, .53]), P("Bass", .6, "u"), P("Mid", .5, "u"), P("Treble", .63, "u"), P("Presence", .59, "u"), P("Ch Vol", 0, "u", [.94, .85, .80, .94, .94, .98, .94, .94]), P("Master", .52, "u"), P("Fat", false, "sw"), P("Saturation", false, "sw")] },
+  { dsp: 2, cat: "Modulation", model: "Tremolo", on: ON("00000010"), params: [P("Speed", .3, "u"), P("Intensity", 1, "u"), P("Duty Cycle", .5, "u"), P("Level", 0, "db"), P("Tempo Sync", true, "sw")] },
+  { dsp: 2, cat: "Cab", model: "4x12 Uber V30", on: ON("11111111"), params: [P("Distance", 1.5, "in"), P("Low Cut", 80, "hz"), P("High Cut", 8000, "hz"), P("Early Reflections", 0, "pct"), P("Level", 0, "db")] },
+  { dsp: 2, cat: "Modulation", model: "AM Ring Mod", on: ON("00000000"), params: [P("Frequency", 1280, "hz"), P("AM", true, "sw"), P("AM Freq", 1651, "hz"), P("Mix", .35, "pct"), P("Level", 2, "db")] },
+  { dsp: 2, cat: "Delay", model: "Simple Delay", on: ON("00010100"), params: [P("Time", .6, "s"), P("Feedback", .4, "pct"), P("Mix", 0, "pct", [.3, .3, .3, .32, .3, .38, .3, .3]), P("Level", 0, "db"), P("Tempo Sync", true, "sw")] },
+  { dsp: 2, cat: "Modulation", model: "Analog Chorus", on: ON("00000010"), params: [P("Speed", 1.59, "hzlfo"), P("Depth", .7, "u"), P("Tone", .5, "u"), P("Mix", .99, "pct"), P("Level", .03, "db")] },
+  { dsp: 2, cat: "EQ", model: "Acoustic Sim", on: ON("00001000"), params: [P("Body", .5, "u"), P("Top", .5, "u"), P("Shimmer", .2, "u"), P("Level", 4, "db")] },
+  { dsp: 2, cat: "EQ", model: "Low and High Cut", on: ON("00001000"), params: [P("Low Cut", 119, "hz"), P("High Cut", 11900, "hz"), P("Level", .1, "db")] },
+  { dsp: 2, cat: "Reverb", model: "Plate", on: ON("11111110"), params: [P("Decay", .45, "u"), P("Predelay", .015, "s"), P("Low Cut", 90, "hz"), P("High Cut", 18800, "hz"), P("Mix", 0, "pct", [.28, .2, .18, .3, .35, .3, .4, 0]), P("Level", 0, "db")] },
+];
+let sel = 6, preset = 0, snap = 0, setlist = 2;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const slotLabel = (i) => String(Math.floor(i / 4) + 1).padStart(2, "0") + "ABCD"[i % 4];
+const presetName = (i) => PRESETS[i] || "New Preset";
+
+/* ---------- theme ---------- */
+const SUN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>`;
+const MOON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>`;
+function isDark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+}
+function paintThemeBtn() {
+  const dark = isDark();
+  $("themeBtn").innerHTML = dark ? SUN : MOON;
+  $("themeBtn").setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+}
+$("themeBtn").onclick = () => {
+  const next = isDark() ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("hx-theme", next); } catch {}
+  paintThemeBtn(); renderInspector();
+};
+try { const t = localStorage.getItem("hx-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintThemeBtn);
+
+/* ---------- values ---------- */
+const val = (p) => (p.per ? p.vals[snap] : p.v);
+const setVal = (p, x) => { if (p.per) p.vals[snap] = x; else p.v = x; };
+function fmt(p, v = val(p)) {
+  switch (p.kind) {
+    case "hz": return v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 1 : 2) + " kHz" : Math.round(v) + " Hz";
+    case "hzlfo": return v.toFixed(2) + " Hz";
+    case "db": return (v > 0 ? "+" : "") + v.toFixed(1) + " dB";
+    case "pct": return Math.round(v * 100) + "%";
+    case "s": return v < 1 ? Math.round(v * 1000) + " ms" : v.toFixed(2) + " s";
+    case "in": return v.toFixed(1) + "″";
+    default: return (v * 10).toFixed(1);
+  }
+}
+const RANGE = { hz: [20, 20000, true], hzlfo: [0.1, 15, true], db: [-60, 20, false], pct: [0, 1, false], s: [0, 2, false], in: [1, 12, false], u: [0, 1, false] };
+const toNorm = (p, v = val(p)) => { const [a, b, log] = RANGE[p.kind]; return log ? Math.log(v / a) / Math.log(b / a) : (v - a) / (b - a); };
+const fromNorm = (p, t) => { const [a, b, log] = RANGE[p.kind]; t = Math.min(1, Math.max(0, t)); return log ? a * Math.pow(b / a, t) : a + t * (b - a); };
+
+function arc(t, color) {
+  const r = 24, c = 32, start = 135, sweep = 270 * t;
+  const pt = (deg) => { const a = (deg * Math.PI) / 180; return [c + r * Math.cos(a), c + r * Math.sin(a)]; };
+  const [x0, y0] = pt(start), [x1, y1] = pt(start + 270), [xv, yv] = pt(start + sweep);
+  const big = (s) => (s > 180 ? 1 : 0), ang = ((start + sweep) * Math.PI) / 180;
+  return `<svg viewBox="0 0 64 64" aria-hidden="true">
+    <path d="M${x0},${y0} A${r},${r} 0 1 1 ${x1},${y1}" fill="none" stroke="var(--line)" stroke-width="5" stroke-linecap="round"/>
+    ${t > 0.002 ? `<path d="M${x0},${y0} A${r},${r} 0 ${big(sweep)} 1 ${xv},${yv}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round"/>` : ""}
+    <circle cx="${c}" cy="${c}" r="15" fill="var(--raised)"/>
+    <line x1="${c}" y1="${c}" x2="${c + 12 * Math.cos(ang)}" y2="${c + 12 * Math.sin(ang)}" stroke="var(--fg)" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function markDirty() { $("dirty").hidden = false; $("save").disabled = false; }
+function clearDirty() { $("dirty").hidden = true; $("save").disabled = true; }
+let toastTimer;
+function toast(msg) { $("toast").textContent = msg; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").hidden = true), 2600); }
+
+/* ---------- signal flow with wires ---------- */
+// The chain always fits the panel: each DSP is a grid of 10 nodes (in, 8 blocks, out) that
+// wraps to 5, 4, 3 or 2 per line on narrower screens. Wires are drawn over it from the layout.
+function blockHTML(b, i) {
+  const on = b.on[snap];
+  const dots = b.on.map((o, k) => `<i class="${o ? "on" : ""} ${k === snap ? "cur" : ""}"></i>`).join("");
+  return `<button class="block ${on ? "" : "off"}" style="--c:${CAT[b.cat]}" data-i="${i}" data-node aria-selected="${i === sel}"
+    aria-label="${esc(b.model)}, ${b.cat}, ${on ? "on" : "bypassed"} in snapshot ${snap + 1}">
+    <span class="led"></span><span class="cat">${SHORT[b.cat] || b.cat}</span><span class="model">${esc(b.model)}</span><span class="snapdots" aria-hidden="true">${dots}</span></button>`;
+}
+function renderFlow() {
+  const row = (d) => BLOCKS.map((b, i) => (b.dsp === d ? blockHTML(b, i) : "")).join("");
+  $("flow").innerHTML = `<svg id="wires" aria-hidden="true"></svg>
+    <span class="rowlabel">DSP 1 · Path 1A</span>
+    <div class="chain" id="row1"><div class="io" data-node><b>Input</b>Multi</div>${row(1)}<div class="io" data-node><b>To</b>DSP 2</div></div>
+    <span class="rowlabel">DSP 2 · Path 2A</span>
+    <div class="chain" id="row2"><div class="io" data-node><b>From</b>DSP 1</div>${row(2)}<div class="io" data-node><b>Output</b>Multi</div></div>`;
+  document.querySelectorAll(".block[data-i]").forEach((b) => {
+    b.addEventListener("click", () => { sel = +b.dataset.i; renderFlow(); renderInspector(); $("inspector").classList.add("open"); });
+    b.addEventListener("dblclick", () => { const blk = BLOCKS[+b.dataset.i]; remember(`${blk.model} on/off`); blk.on[snap] = !blk.on[snap]; markDirty(); renderFlow(); renderInspector(); });
+  });
+  layoutFlow();
+}
+let lastK = 0;
+function layoutFlow() {
+  const inner = $("flow"), cs = getComputedStyle(inner);
+  const w = inner.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const k = [10, 5, 4, 3, 2].find((n) => n * 80 + (n - 1) * 20 <= w) || 2;
+  lastK = k;
+  inner.querySelectorAll(".chain").forEach((c) => c.style.setProperty("--k", k));
+  drawWires();
+}
+function drawWires() {
+  const inner = $("flow"), svg = $("wires");
+  if (!svg || !inner.offsetParent) return;
+  const base = inner.getBoundingClientRect();
+  const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - base.left, r: r.right - base.left, t: r.top - base.top, b: r.bottom - base.top, cy: (r.top + r.bottom) / 2 - base.top }; };
+  svg.setAttribute("width", inner.clientWidth); svg.setAttribute("height", inner.clientHeight);
+  const nodes = [...inner.querySelectorAll("[data-node]")].map(box);
+  let d = "", heads = "";
+  const arrow = (x, y) => (heads += `<path d="M${x - 7},${y - 4.5} L${x},${y} L${x - 7},${y + 4.5}" fill="none" stroke="var(--wire)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`);
+  for (let i = 0; i + 1 < nodes.length; i++) {
+    const a = nodes[i], b = nodes[i + 1];
+    if (Math.abs(a.cy - b.cy) < 4) d += `M${a.r},${a.cy} H${b.l - 1} `;
+    else { const y = a.b + 15; d += `M${a.r},${a.cy} H${a.r + 10} V${y} H${b.l - 12} V${b.cy} H${b.l - 1} `; }
+    arrow(b.l - 1, b.cy);
+  }
+  svg.innerHTML = `<path d="${d}" fill="none" stroke="var(--wire)" stroke-width="2.5" stroke-linejoin="round"/>${heads}`;
+}
+new ResizeObserver(() => layoutFlow()).observe($("flow"));
+
+/* ---------- inspector ---------- */
+function renderInspector() {
+  const b = BLOCKS[sel], color = CAT[b.cat], on = b.on[snap];
+  const ctrls = b.params.map((p, j) => {
+    const sbtn = p.kind === "sw" ? "" : `<button class="sbtn" data-per="${j}" aria-pressed="${p.per}" title="Store a separate value in each snapshot">${p.per ? "per snapshot" : "global"}</button>`;
+    const spark = p.per ? `<span class="spark" aria-hidden="true">${p.vals.map((v, k) => `<i class="${k === snap ? "cur" : ""}" style="height:${2 + 12 * toNorm(p, v)}px"></i>`).join("")}</span>` : "";
+    if (p.kind === "sw") return `<div class="param"><button class="sw" data-j="${j}" aria-pressed="${val(p)}">${val(p) ? "On" : "Off"}</button><span class="n">${p.n}</span></div>`;
+    return `<div class="param"><div class="knob" data-j="${j}" role="slider" tabindex="0" aria-label="${p.n}" aria-valuetext="${fmt(p)}">${arc(toNorm(p), color)}<span class="v">${fmt(p)}</span></div>
+      <span class="n">${p.n}</span>${sbtn}${spark}</div>`;
+  }).join("");
+  const chips = b.on.map((o, k) => `<button data-s="${k}" aria-pressed="${o}" class="${k === snap ? "cur" : ""}" title="${SNAPSHOTS[k]}: ${o ? "on" : "bypassed"}">${k + 1}</button>`).join("");
+  $("inspector").innerHTML = `
+    <div class="ihead">
+      <div style="display:grid;gap:2px"><span class="cat" style="color:color-mix(in srgb, ${color} 72%, var(--fg))">${b.cat} · DSP ${b.dsp}</span><h2>${esc(b.model)}</h2></div>
+      <button class="toggle" id="bypass" aria-pressed="${on}"><i></i>${on ? "On" : "Bypassed"} in ${SNAPSHOTS[snap]}</button>
+      <button class="icon iclose" id="iclose" aria-label="Close">✕</button>
+    </div>
+    <div class="persnap"><span>On in snapshots</span>${chips}</div>
+    <div class="params">${ctrls}</div>
+    <p class="hint">Knobs marked <b>per snapshot</b> keep a value for each snapshot; editing one changes ${SNAPSHOTS[snap]} only. Global knobs are shared by all eight. Drag up or down, or use the arrow keys.</p>`;
+  $("iclose").onclick = () => $("inspector").classList.remove("open");
+  $("bypass").onclick = () => { remember(`${b.model} on/off`); b.on[snap] = !b.on[snap]; markDirty(); renderFlow(); renderInspector(); };
+  document.querySelectorAll(".persnap button").forEach((c) => c.onclick = () => { const k = +c.dataset.s; remember(`${b.model} on/off in ${SNAPSHOTS[k]}`); b.on[k] = !b.on[k]; markDirty(); renderFlow(); renderInspector(); });
+  document.querySelectorAll(".sw").forEach((btn) => btn.onclick = () => { const p = b.params[+btn.dataset.j]; remember(`${p.n} switch`); setVal(p, !val(p)); markDirty(); renderInspector(); });
+  document.querySelectorAll(".sbtn").forEach((btn) => btn.onclick = () => {
+    const p = b.params[+btn.dataset.per];
+    remember(`${p.n} snapshot setting`);
+    if (p.per) { p.v = p.vals[snap]; p.per = false; delete p.vals; toast(`${p.n} is global again, at its ${SNAPSHOTS[snap]} value`); }
+    else { p.vals = Array(8).fill(p.v); p.per = true; toast(`${p.n} now keeps a separate value in each snapshot`); }
+    markDirty(); renderInspector();
+  });
+  document.querySelectorAll(".knob").forEach((k) => wireKnob(k, b.params[+k.dataset.j], color));
+}
+let lastKey = { p: null, t: 0 };
+function wireKnob(k, p, color) {
+  let y0 = 0, t0 = 0;
+  const update = (t) => {
+    setVal(p, fromNorm(p, t));
+    k.querySelector("svg").outerHTML = arc(toNorm(p), color);
+    k.querySelector(".v").textContent = fmt(p); k.setAttribute("aria-valuetext", fmt(p));
+    const spark = k.parentElement.querySelector(".spark i.cur"); if (spark) spark.style.height = 2 + 12 * toNorm(p) + "px";
+    markDirty();
+  };
+  k.addEventListener("pointerdown", (e) => { remember(`${p.n} change`); y0 = e.clientY; t0 = toNorm(p); k.setPointerCapture(e.pointerId); });
+  k.addEventListener("pointermove", (e) => { if (k.hasPointerCapture(e.pointerId)) update(t0 + (y0 - e.clientY) / 180); });
+  k.addEventListener("keydown", (e) => { const dd = { ArrowUp: .02, ArrowRight: .02, ArrowDown: -.02, ArrowLeft: -.02 }[e.key]; if (dd) { e.preventDefault(); if (lastKey.p !== p || Date.now() - lastKey.t > 1000) remember(`${p.n} change`); lastKey = { p, t: Date.now() }; update(toNorm(p) + dd); } });
+}
+
+/* ---------- rail, presets, snapshots ---------- */
+function renderRail() {
+  $("setlist").innerHTML = SETLISTS.map((s, i) => `<option value="${i}" ${i === setlist ? "selected" : ""}>${esc(s)}</option>`).join("");
+  $("presetList").innerHTML = Array.from({ length: 32 }, (_, i) => {
+    const empty = presetName(i) === "New Preset", cutting = clip && clip.kind === "preset" && clip.cut && clip.from === i;
+    return `<div class="prow ${i === preset ? "cur" : ""}"><button class="item ${empty ? "empty" : ""} ${cutting ? "cutting" : ""}" data-p="${i}" aria-current="${i === preset}"><span>${slotLabel(i)}</span><span>${esc(presetName(i))}</span></button>
+      <button class="more" data-p="${i}" aria-label="Actions for ${slotLabel(i)}">⋯</button></div>`;
+  }).join("");
+  document.querySelectorAll(".item").forEach((b) => {
+    b.onclick = () => {
+      const i = +b.dataset.p;
+      if (presetName(i) === "New Preset") toast(`${slotLabel(i)} is empty. Paste or import a preset into it from its ⋯ menu.`);
+      else loadPreset(i);
+    };
+    b.oncontextmenu = (e) => { e.preventDefault(); presetMenu(+b.dataset.p, e.clientX, e.clientY); };
+  });
+  document.querySelectorAll(".more").forEach((b) => b.onclick = (e) => { e.stopPropagation(); const r = b.getBoundingClientRect(); presetMenu(+b.dataset.p, r.left, r.bottom + 4); });
+}
+function loadPreset(i) {
+  if (i < 0 || i > 127 || presetName(i) === "New Preset") return;
+  preset = i; clearDirty(); hist.length = 0; fut.length = 0; paintUndo();
+  $("slotLabel").textContent = slotLabel(i); $("presetName").textContent = presetName(i);
+  renderRail(); renderInspector();
+}
+function renderSnaps() {
+  $("snaps").innerHTML = SNAPSHOTS.map((s, i) => {
+    const cutting = clip && clip.kind === "snap" && clip.cut && clip.from === i;
+    return `<button class="snap ${cutting ? "cutting" : ""}" data-k="${i}" aria-pressed="${i === snap}"><b>${i + 1}</b>${esc(s)}</button>`;
+  }).join("") + `<button class="snapmore" id="snapMore" aria-label="Actions for snapshot ${snap + 1}">⋯</button>`;
+  document.querySelectorAll(".snap").forEach((b) => {
+    b.onclick = () => { snap = +b.dataset.k; renderSnaps(); renderFlow(); renderInspector(); };
+    b.oncontextmenu = (e) => { e.preventDefault(); snapMenu(+b.dataset.k, e.clientX, e.clientY); };
+  });
+  $("snapMore").onclick = (e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); snapMenu(snap, r.left - 160, r.bottom + 4); };
+}
+
+/* ---------- copy / cut / paste / rename / delete ---------- */
+// In-app clipboard. Cut is a move: the source is emptied (preset) or reset (snapshot) only when you paste.
+let clip = null;
+const SNAP_DEFAULT = (k) => `Snapshot ${k + 1}`;
+function showCtx(items, x, y) {
+  const m = $("ctx");
+  m.innerHTML = items.map((it, n) => it === "-" ? "<hr>" : it.head ? `<h4>${esc(it.head)}</h4>`
+    : `<button data-n="${n}" class="${it.danger ? "danger" : ""}" ${it.disabled ? "disabled" : ""}>${esc(it.label)}${it.key ? `<kbd>${it.key}</kbd>` : ""}</button>`).join("");
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + "px";
+  m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + "px";
+  m.querySelectorAll("button").forEach((b) => b.onclick = () => { m.hidden = true; items[+b.dataset.n].run(); });
+}
+document.addEventListener("click", (e) => { if (!$("ctx").contains(e.target)) $("ctx").hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("ctx").hidden = true; });
+
+function presetMenu(i, x, y) {
+  const name = presetName(i), empty = name === "New Preset";
+  const pasteLabel = clip?.kind === "preset" ? (empty ? `Paste ${clip.name} here` : `Replace with ${clip.name}`) : "Paste";
+  showCtx([
+    { head: `${slotLabel(i)} · ${empty ? "empty slot" : name}` },
+    { label: "Rename…", disabled: empty, run: () => renamePreset(i) },
+    "-",
+    { label: "Cut", key: "⌘X", disabled: empty, run: () => clipPreset(i, true) },
+    { label: "Copy", key: "⌘C", disabled: empty, run: () => clipPreset(i, false) },
+    { label: pasteLabel, key: "⌘V", disabled: clip?.kind !== "preset", run: () => pastePreset(i) },
+    "-",
+    { label: "Import preset here…", run: () => { importSlot = i; pendingImport = "imp-preset"; $("filePick").accept = ".hlx,.json"; $("filePick").value = ""; $("filePick").click(); } },
+    { label: "Delete", key: "⌫", danger: true, disabled: empty, run: () => deletePreset(i) },
+  ], x, y);
+}
+function clipPreset(i, isCut) { clip = { kind: "preset", name: presetName(i), from: i, cut: isCut }; renderRail(); toast(`${isCut ? "Cut" : "Copied"} ${clip.name}. Choose Paste on another slot.`); }
+function pastePreset(i) {
+  if (clip?.kind !== "preset") return;
+  if (clip.cut && clip.from === i) { clip = null; renderRail(); return; }
+  const go = () => {
+    remember(`paste of ${clip.name} into ${slotLabel(i)}`);
+    PRESETS[i] = clip.name;
+    if (clip.cut) { PRESETS[clip.from] = "New Preset"; if (preset === clip.from) preset = i; }
+    toast(`${clip.cut ? "Moved" : "Pasted"} ${clip.name} to ${slotLabel(i)}`);
+    if (clip.cut) clip = null;
+    refreshPresetHeader(); renderRail();
+  };
+  if (presetName(i) !== "New Preset") dialog(`Replace ${presetName(i)}?`, `<p class="hint">${slotLabel(i)} · ${esc(presetName(i))} will be overwritten by ${esc(clip.name)}. Undo can bring it back.</p>`, "Replace", go);
+  else go();
+}
+function deletePreset(i) {
+  dialog(`Delete ${presetName(i)}?`, `<p class="hint">${slotLabel(i)} becomes an empty slot on the Helix. Undo can bring it back.</p>`, "Delete", () => {
+    remember(`delete of ${presetName(i)}`);
+    PRESETS[i] = "New Preset";
+    if (preset === i) { const next = Array.from({ length: 128 }, (_, k) => k).find((k) => presetName(k) !== "New Preset"); if (next !== undefined) preset = next; }
+    refreshPresetHeader(); renderRail(); toast(`Deleted ${slotLabel(i)}`);
+  });
+}
+function renamePreset(i) {
+  dialog(`Rename ${slotLabel(i)}`, `<label>Preset name (up to 16 characters)<input id="dName" value="${esc(presetName(i))}" maxlength="16" style="padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--glass-strong);color:var(--fg);font:inherit"></label>`, "Rename", () => {
+    const v = $("dName").value.trim(); if (!v || v === presetName(i)) return;
+    remember(`rename of ${presetName(i)}`); PRESETS[i] = v; refreshPresetHeader(); renderRail();
+  });
+  setTimeout(() => $("dName")?.select(), 0);
+}
+function refreshPresetHeader() { $("slotLabel").textContent = slotLabel(preset); $("presetName").textContent = presetName(preset); }
+
+function snapMenu(k, x, y) {
+  const pasteLabel = clip?.kind === "snap" ? `Paste ${clip.name} over this` : "Paste";
+  showCtx([
+    { head: `Snapshot ${k + 1} · ${SNAPSHOTS[k]}` },
+    { label: "Rename…", run: () => renameSnap(k) },
+    "-",
+    { label: "Cut", key: "⌘X", run: () => clipSnap(k, true) },
+    { label: "Copy", key: "⌘C", run: () => clipSnap(k, false) },
+    { label: pasteLabel, key: "⌘V", disabled: clip?.kind !== "snap", run: () => pasteSnap(k) },
+    "-",
+    { label: "Delete (reset to Snapshot 1)", key: "⌫", danger: true, disabled: k === 0, run: () => deleteSnap(k) },
+  ], x, y);
+}
+function snapState(k) { return { on: BLOCKS.map((b) => b.on[k]), vals: BLOCKS.map((b) => b.params.map((p) => (p.per ? p.vals[k] : null))) }; }
+function applySnapState(k, st) { BLOCKS.forEach((b, i) => { b.on[k] = st.on[i]; b.params.forEach((p, j) => { if (p.per && st.vals[i][j] !== null && st.vals[i][j] !== undefined) p.vals[k] = st.vals[i][j]; }); }); }
+function clipSnap(k, isCut) { clip = { kind: "snap", name: SNAPSHOTS[k], from: k, cut: isCut, state: snapState(k) }; renderSnaps(); toast(`${isCut ? "Cut" : "Copied"} snapshot ${SNAPSHOTS[clip.from]}. Choose Paste on another snapshot.`); }
+function pasteSnap(k) {
+  if (clip?.kind !== "snap") return;
+  if (clip.cut && clip.from === k) { clip = null; renderSnaps(); return; }
+  remember(`paste of ${clip.name} over ${SNAPSHOTS[k]}`);
+  applySnapState(k, clip.state);
+  if (clip.cut) { SNAPSHOTS[k] = clip.name; SNAPSHOTS[clip.from] = SNAP_DEFAULT(clip.from); applySnapState(clip.from, snapState(0)); }
+  toast(`${clip.cut ? "Moved" : "Pasted"} ${clip.name} into snapshot ${k + 1}`);
+  if (clip.cut) clip = null;
+  markDirty(); renderSnaps(); renderFlow(); renderInspector();
+}
+function deleteSnap(k) {
+  dialog(`Delete ${SNAPSHOTS[k]}?`, `<p class="hint">A preset always has 8 snapshots, so this resets snapshot ${k + 1}: its name goes back to "${SNAP_DEFAULT(k)}" and its blocks and knobs match Snapshot 1. Undo can bring it back.</p>`, "Delete", () => {
+    remember(`delete of snapshot ${SNAPSHOTS[k]}`); SNAPSHOTS[k] = SNAP_DEFAULT(k); applySnapState(k, snapState(0));
+    markDirty(); renderSnaps(); renderFlow(); renderInspector();
+  });
+}
+function renameSnap(k) {
+  dialog(`Rename snapshot ${k + 1}`, `<label>Snapshot name (up to 10 characters)<input id="dName" value="${esc(SNAPSHOTS[k])}" maxlength="10" style="padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--glass-strong);color:var(--fg);font:inherit"></label>`, "Rename", () => {
+    const v = $("dName").value.trim(); if (!v || v === SNAPSHOTS[k]) return;
+    remember(`rename of ${SNAPSHOTS[k]}`); SNAPSHOTS[k] = v; markDirty(); renderSnaps(); renderInspector();
+  });
+  setTimeout(() => $("dName")?.select(), 0);
+}
+// Keyboard: acts on the focused preset or snapshot.
+addEventListener("keydown", (e) => {
+  const el = document.activeElement, cmd = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
+  const pi = el?.classList.contains("item") ? +el.dataset.p : null, sk = el?.classList.contains("snap") ? +el.dataset.k : null;
+  if (pi === null && sk === null) return;
+  const empty = pi !== null && presetName(pi) === "New Preset";
+  if (cmd && key === "c" && !empty) { e.preventDefault(); pi !== null ? clipPreset(pi, false) : clipSnap(sk, false); }
+  else if (cmd && key === "x" && !empty) { e.preventDefault(); pi !== null ? clipPreset(pi, true) : clipSnap(sk, true); }
+  else if (cmd && key === "v") { e.preventDefault(); pi !== null ? pastePreset(pi) : pasteSnap(sk); }
+  else if ((e.key === "Backspace" || e.key === "Delete") && !empty) { e.preventDefault(); pi !== null ? deletePreset(pi) : sk > 0 && deleteSnap(sk); }
+});
+$("prev").onclick = () => { for (let i = preset - 1; i >= 0; i--) if (presetName(i) !== "New Preset") return loadPreset(i); toast("This is the first preset in the setlist"); };
+$("next").onclick = () => { for (let i = preset + 1; i < 128; i++) if (presetName(i) !== "New Preset") return loadPreset(i); toast("This is the last preset in the setlist"); };
+$("save").onclick = () => { clearDirty(); toast(`Saved ${presetName(preset)} to ${slotLabel(preset)}`); };
+$("setlist").onchange = (e) => { setlist = +e.target.value; renderRail(); };
+
+/* ---------- file: import / export ---------- */
+const fileMenu = $("fileMenu");
+$("fileBtn").onclick = (e) => { e.stopPropagation(); fileMenu.hidden = !fileMenu.hidden; $("fileBtn").setAttribute("aria-expanded", !fileMenu.hidden); };
+document.addEventListener("click", (e) => { if (!fileMenu.contains(e.target)) { fileMenu.hidden = true; $("fileBtn").setAttribute("aria-expanded", "false"); } });
+let pendingImport = null, importSlot = null;
+fileMenu.querySelectorAll("button").forEach((b) => b.onclick = () => {
+  fileMenu.hidden = true;
+  const act = b.dataset.act;
+  if (act === "exp-setlist") toast(`Exported ${SETLISTS[setlist]}.hls (128 presets). Mockup: no file written.`);
+  else if (act === "exp-preset") toast(`Exported ${presetName(preset)}.hlx with all 8 snapshots. Mockup: no file written.`);
+  else if (act === "exp-snap") toast(`Exported ${presetName(preset)} - ${SNAPSHOTS[snap]}.hlx. Mockup: no file written.`);
+  else { pendingImport = act; $("filePick").accept = act === "imp-setlist" ? ".hls" : ".hlx,.json"; $("filePick").value = ""; $("filePick").click(); }
+});
+$("filePick").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  let name = f.name.replace(/\.(hlx|hls|json)$/i, ""), snaps = SNAPSHOTS.map((s) => s);
+  if (/\.(hlx|json)$/i.test(f.name)) {
+    try {
+      const j = JSON.parse(await f.text());
+      name = j?.data?.meta?.name || name;
+      const t = j?.data?.tone;
+      if (t) snaps = Array.from({ length: 8 }, (_, k) => t["snapshot" + k]?.["@name"] || `Snapshot ${k + 1}`);
+    } catch { toast(`${f.name} isn't a readable preset file`); return; }
+  }
+  openImport(pendingImport, f.name, name, snaps);
+};
+function dialog(title, body, okLabel, onOk) {
+  $("dlgTitle").textContent = title; $("dlgBody").innerHTML = body; $("dlgOk").textContent = okLabel; $("dialog").hidden = false;
+  $("dlgOk").onclick = () => { $("dialog").hidden = true; onOk(); };
+}
+$("dlgCancel").onclick = () => ($("dialog").hidden = true);
+const slotOptions = (def) => Array.from({ length: 128 }, (_, i) => `<option value="${i}" ${i === def ? "selected" : ""}>${slotLabel(i)} · ${esc(presetName(i))}</option>`).join("");
+const snapOptions = (names, def) => names.map((s, i) => `<option value="${i}" ${i === def ? "selected" : ""}>${i + 1} · ${esc(s)}</option>`).join("");
+function openImport(kind, fileName, name, fileSnaps) {
+  const firstEmpty = Array.from({ length: 128 }, (_, i) => i).find((i) => presetName(i) === "New Preset");
+  if (kind === "imp-setlist") {
+    dialog("Import setlist", `<div class="file">${esc(fileName)}</div>
+      <label>Replace this setlist on the Helix<select id="dSet">${SETLISTS.map((s, i) => `<option value="${i}" ${i === 6 ? "selected" : ""}>${i + 1} · ${esc(s)}</option>`).join("")}</select></label>
+      <p class="hint">All 128 presets in that setlist are overwritten. Export it first if you want a copy.</p>`, "Replace setlist",
+      () => toast(`Imported ${name} into setlist ${SETLISTS[+$("dSet").value]}`));
+  } else if (kind === "imp-preset") {
+    dialog("Import preset", `<div class="file">${esc(fileName)}</div>
+      <label>Preset name<input id="dName" value="${esc(name)}" maxlength="16" style="padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--raised);color:var(--fg);font:inherit"></label>
+      <label>Into slot in ${esc(SETLISTS[setlist])}<select id="dSlot">${slotOptions(importSlot ?? firstEmpty)}</select></label>`, "Import preset",
+      () => { importSlot = null; const i = +$("dSlot").value; remember("preset import"); PRESETS[i] = $("dName").value || name; renderRail(); toast(`Imported ${PRESETS[i]} into ${slotLabel(i)}`); });
+  } else {
+    dialog("Import snapshot", `<div class="file">${esc(fileName)} · ${esc(name)}</div>
+      <label>Take snapshot from the file<select id="dFrom">${snapOptions(fileSnaps, 0)}</select></label>
+      <label>Replace snapshot in ${esc(presetName(preset))}<select id="dTo">${snapOptions(SNAPSHOTS, snap)}</select></label>
+      <p class="hint">Brings in the block on/off states and per-snapshot knob values. Blocks the two presets don't share are left alone.</p>`, "Import snapshot",
+      () => { const to = +$("dTo").value; remember("snapshot import"); SNAPSHOTS[to] = fileSnaps[+$("dFrom").value]; markDirty(); renderSnaps(); renderInspector(); toast(`Snapshot ${to + 1} is now ${SNAPSHOTS[to]}, from ${name}`); });
+  }
+}
+/* ---------- align (mock numbers; the real version ports SoundPath's gain-estimator) ---------- */
+const ALIGN = [
+  { db: 0.0, solo: false, change: null },
+  { db: 2.4, solo: false, change: ["Placater Dirty", "Ch Vol", "8.5 → 6.4"] },
+  { db: 4.1, solo: false, change: ["Placater Dirty", "Ch Vol", "8.0 → 5.0"] },
+  { db: 5.0, solo: true, change: ["Placater Dirty", "Ch Vol", "9.4 → 7.5"] },
+  { db: -3.2, solo: false, change: ["Placater Clean", "Ch Vol", "9.0 → 10.0, still 1.8 dB short"], warn: true },
+  { db: 6.3, solo: true, change: ["Placater Dirty", "Ch Vol", "9.8 → 6.6"] },
+  { db: 1.1, solo: false, change: ["Placater Clean", "Ch Vol", "9.5 → 8.5"] },
+  { db: -4.5, solo: false, change: null, skip: true },
+];
+const PRESET_DB = [0, 1.8, -2.6, 3.9, 0.7, -1.2, 2.2, -0.4, -0.4, 4.6];
+let lift = 3;
+const X = (db) => 50 + db * 5;
+function track(db, tgt) {
+  const a = X(Math.min(0, db)), b = X(Math.max(0, db));
+  const cls = db - tgt > 1 ? "hot" : tgt - db > 1 ? "quiet" : "";
+  return `<div class="track"><span class="zero" style="left:${X(0)}%"></span><span class="bar ${cls}" style="left:${a}%;width:${Math.max(b - a, .8)}%"></span><span class="tgt" style="left:${X(tgt)}%"></span></div>`;
+}
+function renderAlign() {
+  $("meter").innerHTML = `<span class="h">Snapshot</span><span class="h">−10 dB · 0 · +10 dB</span><span class="h" style="text-align:right">Now</span><span class="h rolecol">Role</span>` +
+    ALIGN.map((r, i) => `<span class="nm"><b>${i + 1}</b>${esc(SNAPSHOTS[i])}</span>${track(r.db, r.skip ? r.db : r.solo ? lift : 0)}<span class="db">${r.db > 0 ? "+" : ""}${r.db.toFixed(1)}</span>
+      <button class="role rolecol" data-i="${i}" aria-pressed="${r.solo}">${r.skip ? "Skip" : r.solo ? "Solo" : "Rhythm"}</button>`).join("");
+  document.querySelectorAll(".role").forEach((b) => b.onclick = () => { const r = ALIGN[+b.dataset.i]; if (r.skip) r.skip = false; else if (r.solo) { r.solo = false; r.skip = true; } else r.solo = true; renderAlign(); });
+  $("changes").innerHTML = ALIGN.map((r, i) => r.skip ? `<li><span>${i + 1} ${esc(SNAPSHOTS[i])}</span><span style="color:var(--muted)">Skipped: a deliberate level change</span><span></span></li>`
+    : r.change ? `<li class="${r.warn ? "warn" : ""}"><span>${i + 1} ${esc(SNAPSHOTS[i])}</span><span>${r.change[0]} · ${r.change[1]}</span><span class="delta">${r.change[2]}</span></li>` : "").join("");
+  $("presetMeter").innerHTML = `<span class="h">Preset</span><span class="h">vs 01A Gig</span><span class="h" style="text-align:right">Now</span><span class="h rolecol">Output</span>` +
+    PRESET_DB.map((d, i) => `<span class="nm"><b>${slotLabel(i)}</b>${esc(presetName(i))}</span>${track(d, 0)}<span class="db">${d > 0 ? "+" : ""}${d.toFixed(1)}</span><span class="db rolecol">${(-d).toFixed(1)} dB</span>`).join("");
+}
+function showView(v) {
+  $("editView").hidden = v !== "edit"; $("alignView").hidden = v !== "align";
+  $("vEdit").setAttribute("aria-pressed", v === "edit"); $("vAlign").setAttribute("aria-pressed", v === "align");
+  if (v === "align") renderAlign(); else layoutFlow();
+}
+$("vEdit").onclick = () => showView("edit");
+$("vAlign").onclick = () => showView("align");
+$("soloMode").onclick = () => { lift = lift === 3 ? 4 : lift === 4 ? 2 : 3; $("soloMode").textContent = `Solo lift: +${lift} dB`; renderAlign(); };
+$("applyAlign").onclick = () => {
+  remember("volume alignment");
+  ALIGN.forEach((r) => { if (r.change && !r.skip && !r.warn) r.db = r.solo ? lift : 0; if (r.warn) r.db = -1.8; });
+  markDirty(); renderAlign(); $("alignNote").textContent = "Applied to the edit buffer. Acoustic is still 1.8 dB short: raise its amp's Master or add a boost.";
+};
+$("applyPresets").onclick = () => { remember("preset volume match"); PRESET_DB.fill(0); renderAlign(); toast("Matched: each preset's Output level was set and saved"); };
+
+/* ---------- undo / redo ---------- */
+// Every edit records the state before it. Undo sends the earlier values back to the Helix's
+// edit buffer; loading another preset starts a fresh history.
+const hist = [], fut = [];
+const stateNow = () => JSON.stringify({ B: BLOCKS, S: SNAPSHOTS, P: PRESETS, A: ALIGN, D: PRESET_DB });
+function remember(label) { hist.push({ label, state: stateNow() }); if (hist.length > 200) hist.shift(); fut.length = 0; paintUndo(); }
+function restore(str) {
+  const o = JSON.parse(str);
+  BLOCKS.splice(0, BLOCKS.length, ...o.B); SNAPSHOTS.splice(0, SNAPSHOTS.length, ...o.S); PRESETS.splice(0, PRESETS.length, ...o.P);
+  ALIGN.splice(0, ALIGN.length, ...o.A); PRESET_DB.splice(0, PRESET_DB.length, ...o.D);
+  refreshPresetHeader(); renderSnaps(); renderRail(); renderFlow(); renderInspector(); if (!$("alignView").hidden) renderAlign();
+}
+function undo() { const h = hist.pop(); if (!h) return; fut.push({ label: h.label, state: stateNow() }); restore(h.state); markDirty(); paintUndo(); toast(`Undid ${h.label}`); }
+function redo() { const h = fut.pop(); if (!h) return; hist.push({ label: h.label, state: stateNow() }); restore(h.state); markDirty(); paintUndo(); toast(`Redid ${h.label}`); }
+function paintUndo() {
+  $("undoBtn").disabled = !hist.length; $("redoBtn").disabled = !fut.length;
+  $("undoBtn").title = hist.length ? `Undo ${hist[hist.length - 1].label} (⌘Z)` : "Nothing to undo";
+  $("redoBtn").title = fut.length ? `Redo ${fut[fut.length - 1].label} (⇧⌘Z)` : "Nothing to redo";
+}
+$("undoBtn").onclick = undo; $("redoBtn").onclick = redo;
+addEventListener("keydown", (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || e.target.matches("input, select, textarea")) return;
+  e.preventDefault(); e.shiftKey ? redo() : undo();
+});
+
+paintThemeBtn(); paintUndo(); renderSnaps(); renderRail(); renderFlow(); renderInspector();
+if (location.hash === "#align") showView("align");
+addEventListener("hashchange", () => showView(location.hash === "#align" ? "align" : "edit"));
+</script>

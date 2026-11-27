@@ -1,7 +1,8 @@
 import XCTest
 
 /// Drives the iPad UI in the simulator against a real Helix behind `hxrelay`
-/// (run `HelixKit/.build/debug/hxrelay` first). Changes only the edit buffer
+/// (run `HelixKit/.build/debug/hxrelay` first), or the ESP32 bridge: run with
+/// `TEST_RUNNER_HXRELAY_HOST=<bridge address> xcodebuild test ...`. Changes only the edit buffer
 /// and ends by reloading the preset it started on, which discards them.
 final class DeviceUITests: XCTestCase {
     var app: XCUIApplication!
@@ -9,6 +10,9 @@ final class DeviceUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         app = XCUIApplication()
+        if let host = ProcessInfo.processInfo.environment["HXRELAY_HOST"] {
+            app.launchEnvironment["HXRELAY_HOST"] = host
+        }
         app.launch()
         XCTAssertTrue(app.staticTexts["Helix (relay)"].waitForExistence(timeout: 15), "not connected to hxrelay")
     }

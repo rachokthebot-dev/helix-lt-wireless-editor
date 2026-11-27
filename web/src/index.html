@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Helix Editor</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <div class="conn"><span class="dot off" id="connDot" aria-hidden="true"></span><span id="connText">Connecting…</span></div>
+    <div class="preset">
+      <button class="step" id="prev" aria-label="Previous preset">‹</button>
+      <span class="slot" id="slotLabel">–</span>
+      <span class="name" id="presetName">–</span>
+      <button class="step" id="next" aria-label="Next preset">›</button>
+    </div>
+    <div class="menuwrap">
+      <button class="btn" id="fileBtn" aria-haspopup="true" aria-expanded="false">File</button>
+      <div class="menu" id="fileMenu" role="menu" hidden>
+        <h4>Setlist</h4>
+        <button data-act="imp-setlist">Import setlist… <span>.hxsetlist</span></button>
+        <button data-act="exp-setlist">Export this setlist <span>.hxsetlist</span></button>
+        <hr><h4>Preset</h4>
+        <button data-act="imp-preset">Import preset into a slot… <span>.hxpreset</span></button>
+        <button data-act="exp-preset">Export this preset <span>.hxpreset</span></button>
+        <hr><h4>Snapshot</h4>
+        <button data-act="imp-snap">Import a snapshot… <span>.hxsnapshot</span></button>
+        <button data-act="exp-snap">Export current snapshot <span>.hxsnapshot</span></button>
+      </div>
+    </div>
+    <div class="views" role="group" aria-label="View"><button id="vEdit" aria-pressed="true">Edit</button><button id="vAlign" aria-pressed="false" disabled title="Volume alignment comes next">Align</button></div>
+    <span class="dirty" id="dirty" hidden>edited</span>
+    <span class="spacer"></span>
+    <button class="icon" id="undoBtn" aria-label="Undo" title="Nothing to undo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+    <button class="icon" id="redoBtn" aria-label="Redo" title="Nothing to redo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg></button>
+    <button class="icon" id="themeBtn" aria-label="Switch theme"></button>
+    <button class="save" id="save" disabled>Save</button>
+    <div class="snaps" id="snaps" role="group" aria-label="Snapshots"></div>
+  </header>
+
+  <aside class="rail">
+    <select id="setlist" aria-label="Setlist"></select>
+    <nav class="list" id="presetList" aria-label="Presets"></nav>
+  </aside>
+
+  <main class="main">
+    <div id="editView">
+      <div class="flow"><div class="flow-inner" id="flow"></div></div>
+      <section class="inspector" id="inspector" aria-live="polite"></section>
+    </div>
+  </main>
+</div>
+
+<div class="sheet center" id="dialog" hidden>
+  <div class="card" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <h3 id="dlgTitle"></h3>
+    <div class="dlg" id="dlgBody"></div>
+    <div class="actions"><button class="btn" id="dlgCancel">Cancel</button><button class="save" id="dlgOk">OK</button></div>
+  </div>
+</div>
+<div class="menu ctx" id="ctx" role="menu" hidden></div>
+<input type="file" id="filePick" hidden>
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="busy" id="busy" hidden><span class="spinner"></span><span id="busyText">Working…</span></div>
+<div class="overlay" id="overlay">
+  <div class="card glass">
+    <div style="display:flex;gap:12px;align-items:center"><span class="spinner" id="ovSpin"></span><h3 id="ovTitle" style="margin:0;font-size:20px">Connecting to the Helix…</h3></div>
+    <p id="ovText">Talking to the bridge over Wi-Fi.</p>
+    <div class="actions" id="ovActions" hidden><button class="save" id="ovRetry">Try again</button></div>
+  </div>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

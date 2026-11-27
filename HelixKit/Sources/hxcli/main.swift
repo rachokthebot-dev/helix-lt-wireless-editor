@@ -10,9 +10,10 @@
 //   hxcli [-v] paramtest <setlist> <slot> load a preset, nudge one parameter and the block's bypass, verify, restore
 //   hxcli [-v] snapshot <n>               switch the loaded preset to snapshot n (0-based)
 //   hxcli [-v] dump                       the loaded preset's tone map outside the slot arrays
+//   hxcli [-v] model <block> <symbol>     change a block's model in the edit buffer (not saved)
 //   hxcli [-v] savetest <setlist> <slot>  on an EMPTY slot: set a model, save, verify, empty the slot again
 //
-// --relay talks to hxrelay over TCP instead of USB. -v traces every frame. Quit HX Edit first: it holds interface 0.
+// --relay talks to hxrelay (or the ESP32 bridge; HXRELAY_HOST sets the host) over TCP instead of USB. -v traces every frame. Quit HX Edit first: it holds interface 0.
 // Only savetest writes to the device's flash, and only to a slot that reads as empty.
 
 import Foundation
@@ -92,8 +93,9 @@ let pipe: BulkPipe
 let session: HelixSession
 do {
     if viaRelay {
-        pipe = try TCPPipe()
-        print("connected to hxrelay")
+        let host = ProcessInfo.processInfo.environment["HXRELAY_HOST"] ?? "127.0.0.1"
+        pipe = try TCPPipe(host: host)
+        print("connected to relay at \(host)")
     } else {
         let usb = try LibUSBPipe()
         print(String(format: "connected to 0e41:%04x", usb.productID))
@@ -147,6 +149,13 @@ func run() throws {
         try session.selectSnapshot(int(1))
         let doc = try session.readCurrentPreset()
         print("active snapshot \(doc.activeSnapshot + 1) \(doc.snapshotNames[safe: doc.activeSnapshot] ?? "")  tempo \(doc.tempo)")
+
+    case "model":
+        guard args.count == 3, let idx = models?.entries.firstIndex(where: { $0.symbol == args[2] }) else { usage() }
+        try session.setModel(block: int(1), model: idx)
+        let doc = try session.readCurrentPreset()
+        let now = doc.slots.first { $0.number == int(1) }?.model.flatMap { models?[$0]?.symbol } ?? "?"
+        print("block \(args[1]) is now \(now)")
 
     case "savetest":
         try saveTest(setlist: int(1), slot: int(2))
