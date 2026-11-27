@@ -165,6 +165,7 @@ void app_main(void)
         nvs_flash_erase();
         nvs_flash_init();
     }
+    web_log_start();
     led_start();
     s_lock = xSemaphoreCreateMutex();
     s_rx = xMessageBufferCreate(12 * 1024);

@@ -7,11 +7,65 @@
 #include "esp_log.h"
 #include "esp_http_server.h"
 #include "esp_spiffs.h"
+#include "esp_timer.h"
+#include "esp_system.h"
+#include "esp_log.h"
 #include "bridge.h"
+
+void web_log_start(void);
 
 static const char *TAG = "web";
 static httpd_handle_t s_server;
 static volatile int s_ws_fd = -1;
+
+// The last few KB of the bridge's log, readable at /log when no serial cable is attached.
+#define LOG_RING 6144
+static char s_log[LOG_RING];
+static size_t s_log_len, s_log_head; // bytes held, next write position
+static portMUX_TYPE s_log_mux = portMUX_INITIALIZER_UNLOCKED;
+static vprintf_like_t s_prev_log;
+
+static int log_hook(const char *fmt, va_list ap)
+{
+    char line[200];
+    va_list copy;
+    va_copy(copy, ap);
+    int n = vsnprintf(line, sizeof(line), fmt, copy);
+    va_end(copy);
+    if (n > 0) {
+        if (n > (int)sizeof(line) - 1) n = sizeof(line) - 1;
+        portENTER_CRITICAL(&s_log_mux);
+        for (int i = 0; i < n; i++) { s_log[s_log_head] = line[i]; s_log_head = (s_log_head + 1) % LOG_RING; }
+        s_log_len = s_log_len + n > LOG_RING ? LOG_RING : s_log_len + n;
+        portEXIT_CRITICAL(&s_log_mux);
+    }
+    return s_prev_log ? s_prev_log(fmt, ap) : 0;
+}
+
+static esp_err_t log_handler(httpd_req_t *req)
+{
+    static char copy[LOG_RING];
+    portENTER_CRITICAL(&s_log_mux);
+    size_t len = s_log_len, start = (s_log_head + LOG_RING - len) % LOG_RING;
+    for (size_t i = 0; i < len; i++) copy[i] = s_log[(start + i) % LOG_RING];
+    portEXIT_CRITICAL(&s_log_mux);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, copy, len);
+}
+
+static esp_err_t status_handler(httpd_req_t *req)
+{
+    char body[256];
+    int owner = bridge_owner();
+    snprintf(body, sizeof(body),
+             "{\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
+             (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
+             owner == OWNER_WS ? "web" : owner == OWNER_TCP ? "tcp" : "none", (unsigned)esp_get_free_heap_size());
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
+}
 
 void web_send(const uint8_t *data, size_t len)
 {
@@ -124,10 +178,18 @@ void web_start(void)
     cfg.close_fn = on_close;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 4;
+    cfg.max_uri_handlers = 8;
     if (httpd_start(&s_server, &cfg) != ESP_OK) { ESP_LOGE(TAG, "HTTP server failed to start"); return; }
     httpd_uri_t ws = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true };
     httpd_uri_t files = { .uri = "/*", .method = HTTP_GET, .handler = file_handler };
     httpd_register_uri_handler(s_server, &ws);
+    httpd_uri_t logu = { .uri = "/log", .method = HTTP_GET, .handler = log_handler };
+    httpd_uri_t stat = { .uri = "/status", .method = HTTP_GET, .handler = status_handler };
+    httpd_register_uri_handler(s_server, &logu);
+    httpd_register_uri_handler(s_server, &stat);
     httpd_register_uri_handler(s_server, &files);
     ESP_LOGI(TAG, "editor at http://helixbridge.local/");
 }
+
+/** Starts copying log output into the /log ring; call first thing at boot. */
+void web_log_start(void) { s_prev_log = esp_log_set_vprintf(log_hook); }

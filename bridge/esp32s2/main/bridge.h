@@ -8,6 +8,8 @@
 #define BURST_MAX 4096  // largest burst of host frames in one client message
 
 void wifi_start(void);
+const char *wifi_state(void);   // "joining", "home" or "own"
+const char *wifi_ip(void);
 
 // Who holds the Helix: one client at a time, either hxcli/hxrelay-style TCP or the web editor.
 enum { OWNER_NONE = 0, OWNER_TCP = 1, OWNER_WS = 2 };
@@ -26,6 +28,7 @@ void led_error(void);         // something failed; flashes red for a few seconds
 
 // Web side (web.c)
 void web_start(void);
+void web_log_start(void);  // capture the log for /log
 void web_send(const uint8_t *data, size_t len); // one IN transfer to the WebSocket client
 void web_kick(void);
 
