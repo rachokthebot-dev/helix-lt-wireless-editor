@@ -54,7 +54,24 @@ async function reloadAll() {
   S.setlist = S.info.setlist;
   S.names = await S.s.presets(S.setlist);
   await reloadDoc();
+  // Unplugging or reconnecting does not clear the Helix's edit buffer, so on
+  // connect compare it with the stored preset to know whether Save has work.
+  try { const stored = await S.s.readStored(S.info.setlist, S.info.slot); setDirty(!!stored && toneOf(parsePreset(stored)) !== toneOf(S.doc)); } catch {}
   renderRail(); renderHeader();
+}
+/** What a preset sounds like in every snapshot, independent of which snapshot happens to be active. */
+function toneOf(d) {
+  const r = (v) => (typeof v === "number" ? +v.toPrecision(5) : v);
+  const blocks = d.slots.filter((x) => x.model !== null).map((x) => [x.number, x.model, x.pairedModel]);
+  // An input routed from nowhere (DSP 2 fed by DSP 1) has no settings in the edit buffer but keeps them in the stored copy.
+  const values = d.slots.map((x) => (x.kind === KIND.input && !x.ioSelect ? [] : x.values.map((v, i) => (d.controlled.has(`${x.number}:${i}`) ? null : r(v)))));
+  const snaps = d.snapshots.map((sn, k) => {
+    const live = k === d.activeSnapshot;
+    const on = d.slots.filter((x) => x.kind === KIND.block && x.model !== null).map((x) => (live ? x.enabled : !!sn.enabled[x.number]));
+    const ctl = [...d.controlled].map(([key, place]) => { const [b, i] = key.split(":").map(Number); return r(live ? d.slots.find((x) => x.number === b)?.values[i] : sn.values.get(place)); });
+    return [sn.name, on, ctl];
+  });
+  return JSON.stringify([blocks, values, [...d.controlled.keys()].sort(), snaps, d.slots.filter((x) => x.ioSelect !== undefined).map((x) => x.ioSelect)]);
 }
 async function reloadDoc() {
   S.blob = await S.s.readCurrent();
