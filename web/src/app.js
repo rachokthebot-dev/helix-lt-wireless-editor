@@ -99,13 +99,23 @@ async function op(label, fn) {
   }
 }
 
+/** Re-reads the edit buffer and redraws if the pedal changed it: a footswitch or toe switch toggling a block sends no notification. */
+async function resync() {
+  const doc = S.doc, b = await S.s.readCurrent();
+  if (S.doc !== doc || S.busy || sending || outbox.size) return; // an edit of ours is under way; its own reload wins
+  if (S.blob && b.length === S.blob.length && b.every((x, i) => x === S.blob[i])) return;
+  S.blob = b; S.doc = parsePreset(b);
+  if (!S.doc.slots.some((x) => x.number === S.sel && visible(x))) S.sel = (S.doc.slots.find((x) => x.kind === KIND.block && x.model !== null) || S.doc.slots[0]).number;
+  renderSnaps(); renderFlow(); renderInspector();
+}
 async function pollLoop() {
+  let tick = 0;
   while (S.s) {
     await sleep(1000);
     if (!S.s || S.busy || sending) continue;
     try {
       const events = await S.s.poll();
-      if (!events.some((e) => [4, 42, 46].includes(e.event))) continue;
+      if (!events.some((e) => [4, 42, 46].includes(e.event))) { if (++tick % 3 === 0 && !document.hidden) await resync(); continue; }
       // Something changed on the pedal itself: a preset or snapshot switch.
       const info = await S.s.presetInfo();
       if (info.setlist !== S.info.setlist || info.slot !== S.info.slot) {
@@ -113,8 +123,7 @@ async function pollLoop() {
         if (info.setlist !== S.setlist) { S.setlist = info.setlist; S.names = await S.s.presets(S.setlist); }
         S.info = info; await reloadDoc(); renderRail(); renderHeader();
       } else {
-        const b = await S.s.readCurrent(), d = parsePreset(b);
-        if (d.activeSnapshot !== S.doc.activeSnapshot) { S.blob = b; S.doc = d; renderSnaps(); renderFlow(); renderInspector(); }
+        await resync();
       }
     } catch (e) {
       if (e instanceof Poisoned || /closed|connection/i.test(e.message)) { overlay("Lost the connection to the Helix", e.message, { spin: false, retry: true }); setConn(false, "Disconnected"); S.s = null; }
@@ -247,11 +256,21 @@ function tile(slot) {
   if (slot.kind === KIND.input || slot.kind === KIND.output) {
     const p = d.params.find((q) => q.id === "select");
     const where = p ? format(p, slot.ioSelect) : "";
-    return `<button class="io ${slot.number === S.sel ? "selio" : ""}" data-n="${slot.number}" data-node aria-selected="${slot.number === S.sel}"><b>${d.name}</b>${esc(where.replace(/ \(.*/, ""))}</button>`;
+    return `<button class="io ${slot.number === S.sel ? "selio" : ""}" data-n="${slot.number}" data-i="${slot.index}" data-node aria-selected="${slot.number === S.sel}"><b>${d.name}</b>${esc(where.replace(/ \(.*/, ""))}</button>`;
   }
   const dots = slot.kind === KIND.block ? S.doc.snapshots.map((_, k) => `<i class="${onIn(slot, k) ? "on" : ""} ${k === active() ? "cur" : ""}"></i>`).join("") : "";
-  return `<button class="block ${on ? "" : "off"} ${slot.kind !== KIND.block ? "fixture" : ""}" style="--c:${d.color}" data-n="${slot.number}" data-node aria-selected="${slot.number === S.sel}"
-    aria-label="${esc(d.name)}, ${d.cat}, ${on ? "on" : "bypassed"}"><span class="led"></span><span class="cat">${SHORT[d.cat] || d.cat}</span><span class="model">${esc(d.name)}</span><span class="snapdots" aria-hidden="true">${dots}</span></button>`;
+  const where = slot.kind === KIND.split || slot.kind === KIND.join ? `<span class="where">${esc(junctionWhere(slot))}</span>` : `<span class="snapdots" aria-hidden="true">${dots}</span>`;
+  return `<button class="block ${on ? "" : "off"} ${slot.kind !== KIND.block ? "fixture" : ""}" style="--c:${d.color}" data-n="${slot.number}" data-i="${slot.index}" data-node aria-selected="${slot.number === S.sel}"
+    aria-label="${esc(d.name)}, ${d.cat}, ${on ? "on" : "bypassed"}"><span class="led"></span><span class="cat">${SHORT[d.cat] || d.cat}</span><span class="model">${esc(d.name)}</span>${where}</button>`;
+}
+/** Where path B leaves or rejoins the main line. A junction attaches before main slot `attach` (1 = right after the input, 9 = just before the output). */
+function attachOf(slot) { return slot.attach ?? (slot.kind === KIND.split ? 1 : 9); }
+function junctionWhere(slot) {
+  const main = S.doc.slots.filter((x) => x.dsp === slot.dsp && x.index >= 1 && x.index <= 8 && !isEmpty(x));
+  const at = attachOf(slot), name = (x) => SHORT[describe(x).cat] || describe(x).cat;
+  if (slot.kind === KIND.split) { const b = main.filter((x) => x.index < at).at(-1); return b ? `after ${name(b)}` : "after Input"; }
+  const b = main.find((x) => x.index >= at); if (b) return `before ${name(b)}`;
+  const a = main.filter((x) => x.index < at).at(-1); return a ? `after ${name(a)}` : "before Output";
 }
 function renderFlow() {
   const rows = [];
@@ -259,11 +278,14 @@ function renderFlow() {
     const sl = S.doc.slots.filter((x) => x.dsp === dsp);
     if (!sl.length) continue;
     const byIdx = (i) => sl.find((x) => x.index === i);
-    const a = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => byIdx(i)).filter(Boolean);
-    rows.push(`<span class="rowlabel">DSP ${dsp + 1} · Path ${dsp + 1}A</span><div class="chain" data-chain="main" data-dsp="${dsp}">${a.map(tile).join("")}</div>`);
+    // Empty positions are left out: the editor does not add blocks, so they would only be noise.
+    const a = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => byIdx(i)).filter((x) => x && !isEmpty(x));
+    // Path B is a lane under the main line, column for column: the split sits under the input and the merge under the output.
+    const label = pathBUsed(dsp) ? `Path ${dsp + 1}A · ${dsp + 1}B` : `Path ${dsp + 1}A`;
+    rows.push(`<span class="rowlabel">DSP ${dsp + 1} · ${label}</span><div class="chain" data-chain="main" data-dsp="${dsp}">${a.map(tile).join("")}</div>`);
     if (pathBUsed(dsp)) {
-      const b = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((i) => byIdx(i)).filter(Boolean);
-      rows.push(`<span class="rowlabel">DSP ${dsp + 1} · Path ${dsp + 1}B (split → merge)</span><div class="chain" data-chain="b">${b.map(tile).join("")}</div>`);
+      const b = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((i) => byIdx(i)).filter((x) => x && !isEmpty(x));
+      rows.push(`<div class="chain" data-chain="b" data-dsp="${dsp}" data-split="${attachOf(byIdx(10))}" data-join="${attachOf(byIdx(19))}">${b.map(tile).join("")}</div>`);
     }
   }
   $("flow").innerHTML = `<svg id="wires" aria-hidden="true"></svg>${rows.join("")}`;
@@ -287,21 +309,41 @@ function drawWires() {
   const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - base.left, r: r.right - base.left, b: r.bottom - base.top, cy: (r.top + r.bottom) / 2 - base.top }; };
   svg.setAttribute("width", inner.clientWidth); svg.setAttribute("height", inner.clientHeight);
   let d = "", heads = "";
-  const link = (a, b) => {
+  const head = (x, y, down) => { heads += down
+    ? `<path d="M${x - 4.5},${y - 7} L${x},${y} L${x + 4.5},${y - 7}" fill="none" stroke="var(--wire)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`
+    : `<path d="M${x - 7},${y - 4.5} L${x},${y} L${x - 7},${y + 4.5}" fill="none" stroke="var(--wire)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`; };
+  const link = (a, b, under = a, right = a.r) => {
     if (Math.abs(a.cy - b.cy) < 4) d += `M${a.r},${a.cy} H${b.l - 1} `;
-    else { const y = a.b + 15; d += `M${a.r},${a.cy} H${a.r + 10} V${y} H${b.l - 12} V${b.cy} H${b.l - 1} `; }
-    heads += `<path d="M${b.l - 8},${b.cy - 4.5} L${b.l - 1},${b.cy} L${b.l - 8},${b.cy + 4.5}" fill="none" stroke="var(--wire)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`;
+    else { const y = under.b + 15, x = Math.max(a.r, right) + 10; d += `M${a.r},${a.cy} H${x} V${y} H${b.l - 12} V${b.cy} H${b.l - 1} `; }
+    head(b.l - 1, b.cy);
   };
   const mains = [...inner.querySelectorAll('.chain[data-chain="main"]')];
   mains.forEach((c, ci) => {
     const nodes = [...c.querySelectorAll("[data-node]")].map(box);
     for (let i = 0; i + 1 < nodes.length; i++) link(nodes[i], nodes[i + 1]);
     const next = mains[ci + 1]?.querySelector("[data-node]");
-    if (next && nodes.length) link(nodes.at(-1), box(next));
+    // The wire on to the next DSP runs under this DSP's path B lane, if it has one.
+    const lane = inner.querySelector(`.chain[data-chain="b"][data-dsp="${c.dataset.dsp}"]`);
+    if (next && nodes.length) { const l = lane && box(lane); link(nodes.at(-1), box(next), l || undefined, l ? l.r : undefined); }
   });
   inner.querySelectorAll('.chain[data-chain="b"]').forEach((c) => {
     const nodes = [...c.querySelectorAll("[data-node]")].map(box);
     for (let i = 0; i + 1 < nodes.length; i++) link(nodes[i], nodes[i + 1]);
+    // Drop from the main line to the split, and rise from the merge back into it, as HX Edit draws them.
+    // Only when each path is one line: wrapped, the junction tiles say where they attach instead.
+    const els = [...inner.querySelector(`.chain[data-chain="main"][data-dsp="${c.dataset.dsp}"]`).querySelectorAll("[data-node]")];
+    const main = els.map(box);
+    if (nodes.length < 2 || main.some((m) => Math.abs(m.cy - main[0].cy) > 4) || nodes.some((m) => Math.abs(m.cy - nodes[0].cy) > 4)) return;
+    // A junction attaches before main slot `attach`: the gap in front of the first shown tile at or past it.
+    const gap = (attach) => { const i = Math.max(1, els.findIndex((e) => +e.dataset.i >= attach)); return (main[i - 1].r + main[i].l) / 2; };
+    const top = (n) => n.cy - (n.b - n.cy), cx = (n) => (n.l + n.r) / 2;
+    // Two levels between the rows, so the split's run and the merge's run never share a line.
+    const y0 = main[0].b, y1 = top(nodes[0]), ys = y0 + (y1 - y0) / 3, yj = y0 + (2 * (y1 - y0)) / 3;
+    const sp = nodes[0], jn = nodes.at(-1);
+    let gs = gap(+c.dataset.split), gj = gap(+c.dataset.join);
+    if (Math.abs(gs - gj) < 1) { gs -= 4; gj += 4; } // both in the same gap: keep the two wires apart
+    d += `M${gs},${main[0].cy} V${ys} H${cx(sp)} V${top(sp) - 1} `; head(cx(sp), top(sp) - 1, true);
+    d += `M${cx(jn)},${top(jn)} V${yj} H${gj} V${main[0].cy} `;
   });
   svg.innerHTML = `<path d="${d}" fill="none" stroke="var(--wire)" stroke-width="2.5" stroke-linejoin="round"/>${heads}`;
 }

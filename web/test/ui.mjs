@@ -155,8 +155,9 @@ try {
   // Presets: copy FACTORY 1 01A into empty USER 5 slots, rename, delete, undo, export, import, save.
   const src = 0;
   await page.click(`.item[data-p="${src}"]`, { button: "right" }); await page.click('#ctx button:has-text("Copy")'); await settle();
-  await page.selectOption("#setlist", "6"); await page.waitForTimeout(400);
-  const asked = await page.isVisible("#dlgOk");  // the edits above left 01A unsaved
+  await page.selectOption("#setlist", "6");
+  // the edits above left 01A unsaved; the question comes once the setlist is read, which can queue behind a background resync
+  const asked = await page.waitForSelector("#dlgOk", { state: "visible", timeout: 5000 }).then(() => true, () => false);
   if (asked) await page.click("#dlgOk");
   await settle();
   ok("asks before discarding unsaved edits when switching setlist", asked);
