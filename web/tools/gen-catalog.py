@@ -84,7 +84,7 @@ for idx, e in enumerate(sym):
 # most common value in a corpus of real .hlx files when one is available
 # (HX_HLX_CORPUS, a folder of .hlx), else rules by family.
 import collections
-corpus = os.environ.get("HX_HLX_CORPUS", os.path.expanduser("~/helix-library/presets"))
+corpus = os.environ.get("HX_HLX_CORPUS", os.path.expanduser("~/claude/data/helix-library/presets"))
 attr_votes = collections.defaultdict(lambda: collections.defaultdict(collections.Counter))
 if os.path.isdir(corpus):
     for f in glob.glob(os.path.join(corpus, "*.hlx"))[:6000]:

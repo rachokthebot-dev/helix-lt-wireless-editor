@@ -13,6 +13,6 @@ Wiring: `../wiring.html`.
 
 Build and flash (ESP-IDF 5.5):
 
-    . ~/esp/esp-idf/export.sh
+    . ~/claude/tools/esp/esp-idf/export.sh
     idf.py build
     idf.py -p /dev/cu.usbserial-21130 flash monitor

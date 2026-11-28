@@ -58,7 +58,7 @@ natural PLA/PETG. Dimensions, hardware list and fit-check instructions are in
 ```bash
 cd bridge/esp32s2
 cp main/secrets.example.h main/secrets.h   # add your Wi-Fi network
-. ~/esp/esp-idf/export.sh
+. ~/claude/tools/esp/esp-idf/export.sh
 idf.py build
 idf.py -p /dev/cu.usbserial-XXXX flash monitor
 ```

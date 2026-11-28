@@ -1,4 +1,4 @@
-import { chromium } from "/Users/rachok/claude/projects/hx-edit-ipad/web/node_modules/playwright/index.mjs";
+import { chromium } from "/Users/rachok/claude/projects/helix-lt-wireless-editor/web/node_modules/playwright/index.mjs";
 const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", args: ["--use-gl=angle", "--enable-unsafe-swiftshader"] });
 const p = await b.newPage({ viewport: { width: 1100, height: 900 } });
 await p.goto("http://localhost:8790/"); await p.waitForTimeout(4000);
