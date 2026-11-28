@@ -68,10 +68,10 @@ try {
     if (!p) { ok(`${desc.name} routing parameter`, false, "not in catalog"); continue; }
     const before = sl.ioSelect, v = before === 1 ? 2 : 1;
     let err = "";
-    try { await s.setRouting(sl.number, v); } catch (e) { err = e.message; }
+    try { await s.setRouting(sl.number, v, kind === KIND.output); } catch (e) { err = e.message; }
     const after = (await doc()).slots.find((x) => x.number === sl.number).ioSelect;
     ok(`${desc.name}: ${p.name}`, after === v, err || `${before} -> ${after}`);
-    await s.setRouting(sl.number, before).catch(() => {});
+    await s.setRouting(sl.number, before, kind === KIND.output).catch(() => {});
   }
 
   // Bypass of every effect block.

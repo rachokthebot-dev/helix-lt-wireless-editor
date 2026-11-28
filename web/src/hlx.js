@@ -319,7 +319,7 @@ export async function applyHlx(s, setlist, slot, plan, { progress = () => {}, re
     const label = x.slot % 20 === 0 ? "Input" : x.slot % 20 === 9 ? "Output" : x.slot % 20 === 10 ? "Split" : "Merge";
     if (x.junction) await step(`${label} type`, () => s.setModel(x.slot, x.model));
     if (x.routing !== undefined) await step(`${label} Input From`, () => s.setRouting(x.slot, x.routing));
-    if (x.node["@output"] !== undefined && x.node["@output"] !== 1) warn.push(`Output To (${x.node["@output"]}) is not set; the Helix's numbering for it is not mapped yet`);
+    if (x.node["@output"] !== undefined) await step(`${label} Output To`, () => s.setRouting(x.slot, x.node["@output"], true));
     await setValues(x.slot, x.model, x.node, label);
     tick(label);
   }

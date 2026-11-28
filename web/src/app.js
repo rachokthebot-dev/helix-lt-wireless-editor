@@ -324,9 +324,7 @@ function renderInspector() {
     if (opts) {
       const lo = Math.max(0, Math.round(p.min ?? 0)), hi = Math.min(opts.length - 1, Math.round(p.max ?? opts.length - 1));
       const choices = opts.map((o, i) => (i >= lo && i <= hi ? `<option value="${i}" ${i === Math.round(v) ? "selected" : ""}>${esc(o)}</option>` : "")).join("");
-      // Output To: the LT's routing numbers for outputs are not mapped yet (every value tried read back as None), so it is shown, not changed.
-      const ro = p.id === "select" && slot.kind === KIND.output;
-      return `<div class="param"><select data-j="${p.index}" data-id="${p.id}" aria-label="${esc(p.name)}" ${ro ? "disabled title=\"Change Output To on the Helix for now\"" : ""}>${choices}</select><span class="n">${esc(p.name)}</span>${sbtn}</div>`;
+      return `<div class="param"><select data-j="${p.index}" data-id="${p.id}" aria-label="${esc(p.name)}">${choices}</select><span class="n">${esc(p.name)}</span>${sbtn}</div>`;
     }
     return `<div class="param"><div class="knob" data-j="${p.index}" role="slider" tabindex="0" aria-label="${esc(p.name)}" aria-valuetext="${esc(format(p, v))}">${arc(toNorm(p, v), d.color)}<span class="v">${esc(format(p, v))}</span></div>
       <span class="n">${esc(p.name)}</span>${sbtn}${spark}</div>`;

@@ -5,7 +5,7 @@
 // channel, leaves notifications unacknowledged, races deferred commands, or
 // leaves without the closing HELLO. Keep to the rules.
 
-import { decode, encode, m, at, text, MPMap, F32, Raw } from "./mp.js";
+import { decode, decodeAll, encode, m, at, text, MPMap, F32, Raw } from "./mp.js";
 
 export class HelixError extends Error {}
 export class Timeout extends HelixError { constructor() { super("timed out"); } }
@@ -183,10 +183,30 @@ export class HelixSession {
       await this._request(CH.data, 66, m(K.block, block, K.commit, true, K.path, 0, K.paramIndex, param, K.value, new F32(max)));
     });
   }
-  /** Input From / Output To: opcode 42 {98: slot, 51: destination}; a document write or opcode 30 is refused. */
-  setRouting(block, to) { return this.run(() => this._request(CH.data, 42, m(K.block, block, 51, to))); }
+  /**
+   * Input From / Output To: opcode 42 {98: slot, 51: source} for an input and
+   * {98: slot, 52: destination} for an output (captured from HX Edit on a Helix
+   * LT); both index HelixControls' input_type / output_type menus. Sending key 51
+   * to an output turns it into None.
+   */
+  setRouting(block, to, output = block % 20 === 9) { return this.run(() => this._request(CH.data, 42, m(K.block, block, output ? 52 : 51, to))); }
   setEnabled(block, enabled) { return this.run(() => this._request(CH.data, Op.setEnabled, m(K.block, block, K.enabled, !!enabled))); }
-  selectSnapshot(i) { return this.run(() => this._deferred(CH.data, Op.selectSnapshot, m(K.snapshot, i))); }
+  /**
+   * Switches snapshot and returns once the Helix reports it active. The switch
+   * can still be settling after its completion notice, and an edit sent in that
+   * window lands in the snapshot being left (seen once in ~30 runs), so this
+   * confirms against the document before returning.
+   */
+  selectSnapshot(i) {
+    return this.run(async () => {
+      await this._deferred(CH.data, Op.selectSnapshot, m(K.snapshot, i));
+      for (const end = Date.now() + 1500; Date.now() < end;) {
+        const tone = decodeAll((await this._request(CH.data, Op.readPreset, null)).bytes)[2];
+        if (at(tone, 10, 6) === i) return;
+        await sleep(100);
+      }
+    });
+  }
   /** Put a parameter under the Snapshots controller (per-snapshot values), or take it off. */
   setSnapshotControlled(block, param, on) {
     return this.run(() => this._request(CH.data, Op.assign, m(K.block, block, K.path, 0, K.paramIndex, param, K.commit, true,
