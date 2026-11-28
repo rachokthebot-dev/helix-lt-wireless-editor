@@ -1,0 +1,106 @@
+<title>Helix Bridge Housing</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+[hidden] { display: none !important; }
+:root { --bg: #f2f3f5; --panel: #ffffff; --fg: #17191c; --muted: #5f6670; --line: #d8dbe0; --accent: #c07a07;
+  --display: "Avenir Next Condensed", "Arial Narrow", system-ui, sans-serif; --body: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif; --mono: ui-monospace, Menlo, monospace; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #121315; --panel: #1b1d20; --fg: #e9ebee; --muted: #9aa0a8; --line: #33373c; --accent: #f2b33d; color-scheme: dark } }
+:root[data-theme="dark"] { --bg: #121315; --panel: #1b1d20; --fg: #e9ebee; --muted: #9aa0a8; --line: #33373c; --accent: #f2b33d; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--body); line-height: 1.5; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 24px 48px; }
+main { max-width: 1040px; margin: 0 auto; display: grid; gap: 20px; }
+h1 { margin: 0; font-family: var(--display); font-size: 32px; text-wrap: balance; }
+h2 { margin: 0; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.lede { margin: 4px 0 0; color: var(--muted); max-width: 70ch; }
+.viewer { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; height: min(62vh, 560px); }
+#c { width: 100%; height: 100%; display: block; touch-action: none; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.controls button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); cursor: pointer; }
+.controls button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; display: grid; gap: 10px; min-width: 0; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+td { padding: 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+td:first-child { color: var(--muted); width: 42%; padding-right: 10px; }
+ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; }
+code { font-family: var(--mono); font-size: .9em; }
+.hint { color: var(--muted); font-size: 13px; margin: 0; }
+</style>
+<main>
+  <header>
+    <h1>Helix Bridge Housing</h1>
+    <p class="lede">A two-part printed case for the ESP32-P4-NANO bridge: a base the board screws into and a lid that keys into the walls. Every opening is placed from Waveshare's own 3D model of the board, and a fit check against that model finds no contact anywhere.</p>
+  </header>
+  <div class="controls" role="group" aria-label="View">
+    <button data-v="assembled" aria-pressed="true">Assembled</button>
+    <button data-v="exploded" aria-pressed="false">Exploded</button>
+    <button data-v="base" aria-pressed="false">Base with board</button>
+    <button data-v="lid" aria-pressed="false">Lid</button>
+  </div>
+  <div class="viewer"><canvas id="c" aria-label="3D view of the housing; drag to rotate, pinch or scroll to zoom"></canvas><div class="loading" id="loading">Loading the model…</div></div>
+  <p class="hint">Drag to turn it, scroll or pinch to zoom. Grey blocks are the board's components, drawn as boxes.</p>
+  <div class="grid">
+    <section class="card"><h2>Fit</h2><table>
+      <tr><td>Outside</td><td>66.4 × 57.4 × 26.8 mm</td></tr>
+      <tr><td>Board</td><td>50 × 50 mm on four M2.5 standoffs, 5 mm above the floor</td></tr>
+      <tr><td>Front wall</td><td>Ethernet and USB-A (Helix) in one opening</td></tr>
+      <tr><td>Back wall</td><td>USB-C (power and flashing), microSD slot</td></tr>
+      <tr><td>Lid</td><td>Status LED (5 mm), power LED window, BOOT (B) and RESET (R) pin holes, engraved labels</td></tr>
+      <tr><td>Sides</td><td>Vent slots, high on the walls</td></tr>
+      <tr><td>Bottom</td><td>Four 8 mm recesses for rubber feet</td></tr>
+    </table></section>
+    <section class="card"><h2>Print</h2><ul>
+      <li>PETG or PLA, 0.2 mm layers, 3 walls, 20% infill.</li>
+      <li><b>Base</b> open side up; <b>lid</b> is exported top face down. No supports needed.</li>
+      <li>Keep it plastic: no metal paint or foil. The Wi-Fi antenna sits at the front right.</li>
+    </ul></section>
+    <section class="card"><h2>Hardware</h2><ul>
+      <li>8 × M2.5 × 6 mm self-tapping screws: four hold the board, four hold the lid (countersunk).</li>
+      <li>Or M2.5 heat-set inserts: change <code>POST_HOLE</code> to 3.6 first.</li>
+      <li>One 5 mm addressable LED (WS2812D-F5) in the lid's STATUS hole, wired to 5V, GND and a spare GPIO pin on the header.</li>
+      <li>Four 8 mm rubber feet, or hook-and-loop on the flat bottom.</li>
+    </ul></section>
+  </div>
+  <section class="card"><h2>Check before printing</h2><ul>
+    <li>Port positions come from Waveshare's model. Hold your board against a ruler: the USB-A face should stick out about 1.7 mm past the front edge, the USB-C about 1.2 mm past the back.</li>
+    <li>If your printer runs tight, raise <code>GAP</code> and <code>PORT_M</code> in <code>housing.py</code> by 0.2 mm and rebuild.</li>
+  </ul></section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/loaders/STLLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const canvas = document.getElementById("c");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 2000);
+camera.position.set(95, -120, 95); camera.up.set(0, 0, 1);
+const controls = new THREE.OrbitControls(camera, canvas);
+controls.target.set(25, 25, 10); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8890a0, 0.85));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8); sun.position.set(60, -80, 120); scene.add(sun);
+const mats = {
+  base: new THREE.MeshStandardMaterial({ color: 0x3a3f46, roughness: 0.6, metalness: 0.05 }),
+  lid: new THREE.MeshStandardMaterial({ color: 0xe7a930, roughness: 0.55, metalness: 0.05, transparent: true, opacity: 0.92 }),
+  board: new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.7 }),
+};
+const parts = {};
+const loader = new THREE.STLLoader();
+const load = (name, url) => new Promise((res) => loader.load(url, (g) => { g.computeVertexNormals(); const m = new THREE.Mesh(g, mats[name]); scene.add(m); parts[name] = m; res(); }));
+function size() { const r = canvas.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
+addEventListener("resize", size);
+function view(v) {
+  document.querySelectorAll(".controls button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === v));
+  if (!parts.base) return;
+  parts.base.visible = v !== "lid"; parts.board.visible = v !== "lid"; parts.lid.visible = v !== "base";
+  parts.lid.position.z = v === "exploded" ? 28 : 0;
+  mats.lid.opacity = v === "assembled" ? 0.92 : 1;
+}
+document.querySelectorAll(".controls button").forEach((b) => b.onclick = () => view(b.dataset.v));
+Promise.all([load("base", "base.stl"), load("lid", "lid-assembled.stl"), load("board", "board-preview.stl")]).then(() => {
+  document.getElementById("loading").hidden = true; view("assembled");
+});
+size();
+(function tick() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(tick); })();
+</script>

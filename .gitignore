@@ -16,3 +16,7 @@ web/src/catalog.json
 # a dump of the user's own preset
 web/test/fixture-*.bin
 .cache/
+housing/.venv/
+housing/board-preview.stl
+housing/lid-assembled.stl
+housing/preview/*.stl
