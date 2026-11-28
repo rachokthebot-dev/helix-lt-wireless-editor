@@ -833,3 +833,9 @@ paintTheme(); paintUndo();
 // Test hook for the browser tests (inspects state; changes nothing).
 window.__hx = { S, describe, reloadDoc: () => reloadDoc(), readStored: (sl, i) => S.s.readStored(sl, i), ready: () => !!S.doc && !S.busy && !sending && !outbox.size };
 connect();
+
+// Show the bridge's firmware version on the status button's tooltip.
+fetch("/status.json", { cache: "no-store" }).then((r) => r.json()).then((j) => {
+  const a = document.querySelector('a[href="/status.html"]');
+  if (a && j.version) a.title = `Bridge status, light meanings and log (firmware ${j.version}, built ${j.built})`;
+}).catch(() => {});

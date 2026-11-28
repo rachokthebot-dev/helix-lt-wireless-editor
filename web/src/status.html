@@ -41,6 +41,8 @@
       <div class="fact"><span>Address</span><b id="ip">…</b></div>
       <div class="fact"><span>Helix on USB</span><b id="helix">…</b></div>
       <div class="fact"><span>Connected editor</span><b id="client">…</b></div>
+      <div class="fact"><span>Version</span><b id="ver">…</b></div>
+      <div class="fact"><span>Built</span><b id="built">…</b></div>
       <div class="fact"><span>Running for</span><b id="up">…</b></div>
       <div class="fact"><span>Free memory</span><b id="heap">…</b></div>
     </div>
@@ -72,6 +74,8 @@ async function status() {
     $("helix").textContent = j.helix ? "Connected" : "Not connected";
     $("client").textContent = { none: "None", web: "Web editor", tcp: "TCP tool (hxcli)" }[j.client] ?? j.client;
     $("up").textContent = dur(j.uptime_s);
+    $("ver").textContent = j.version || "–";
+    $("built").textContent = j.built || "–";
     $("heap").textContent = `${Math.round(j.free_heap / 1024)} KB`;
     const now = j.network === "joining" ? "joining" : !j.helix ? "nohelix" : j.client !== "none" ? "client" : j.network;
     document.querySelectorAll(".legend li").forEach((li) => li.classList.toggle("now", li.dataset.led === now));

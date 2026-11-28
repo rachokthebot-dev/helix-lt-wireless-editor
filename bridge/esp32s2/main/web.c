@@ -9,6 +9,7 @@
 #include "esp_spiffs.h"
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "bridge.h"
 
@@ -63,11 +64,12 @@ static esp_err_t status_redirect(httpd_req_t *req)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
-    char body[256];
+    char body[384];
     int owner = bridge_owner();
+    const esp_app_desc_t *app = esp_app_get_description();  // version = git describe at build time
     snprintf(body, sizeof(body),
-             "{\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
-             (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
+             "{\"version\":\"%s\",\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
+             app->version, app->date, app->time, (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
              owner == OWNER_WS ? "web" : owner == OWNER_TCP ? "tcp" : "none", (unsigned)esp_get_free_heap_size());
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
