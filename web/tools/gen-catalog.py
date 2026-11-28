@@ -108,7 +108,7 @@ keep = ("format", "formatUnits", "dspToDisplayScale", "isDiscrete", "alias", "mi
 fmt = {k: {kk: vv for kk, vv in v.items() if kk in keep} for k, v in controls.items() if isinstance(v, dict)}
 # Device-default boilerplate a .hlx carries beside the tone (Variax, DT, Powercab,
 # global settings), from an HX Edit-exported Helix LT preset.
-skel_path = os.environ.get("HX_HLX_SKELETON", os.path.expanduser("~/claude/projects/music-apps/packages/gain-estimator/data/skeleton.hlx.json"))
+skel_path = os.environ.get("HX_HLX_SKELETON", os.path.expanduser("~/claude/projects/guitar-practice-apps/packages/gain-estimator/data/skeleton.hlx.json"))
 boiler = {}
 if os.path.exists(skel_path):
     t = json.load(open(skel_path))["data"]["tone"]

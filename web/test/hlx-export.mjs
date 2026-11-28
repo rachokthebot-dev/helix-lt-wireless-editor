@@ -12,7 +12,7 @@ for (const [k, v] of Object.entries(t.dsp0)) console.log("dsp0", k, JSON.stringi
 console.log("snapshot0", JSON.stringify(t.snapshot0).slice(0, 400));
 console.log("controller", JSON.stringify(t.controller).slice(0, 400));
 // shape check against a real file
-const real = JSON.parse(fs.readFileSync(process.env.HOME + "/claude/projects/music-apps/packages/gain-estimator/data/skeleton.hlx.json"));
+const real = JSON.parse(fs.readFileSync(process.env.HOME + "/claude/projects/guitar-practice-apps/packages/gain-estimator/data/skeleton.hlx.json"));
 const keys = (o) => Object.keys(o).sort().join(",");
 console.log("top keys ours/real:", keys(file), "|", keys(real));
 console.log("data keys ours/real:", keys(file.data), "|", keys(real.data));
