@@ -20,3 +20,4 @@ housing/.venv/
 housing/board-preview.stl
 housing/lid-assembled.stl
 housing/preview/*.stl
+housing/preview/*.b64.txt

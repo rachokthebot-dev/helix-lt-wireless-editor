@@ -87,7 +87,12 @@ const mats = {
 };
 const parts = {};
 const loader = new THREE.STLLoader();
-const load = (name, url) => new Promise((res) => loader.load(url, (g) => { g.computeVertexNormals(); const m = new THREE.Mesh(g, mats[name]); scene.add(m); parts[name] = m; res(); }));
+const load = async (name, url) => {
+  const b64 = (await (await fetch(url)).text()).replace(/\s+/g, "");
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const g = loader.parse(bin.buffer); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, mats[name]); scene.add(m); parts[name] = m;
+};
 function size() { const r = canvas.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); }
 addEventListener("resize", size);
 function view(v) {
@@ -98,7 +103,7 @@ function view(v) {
   mats.lid.opacity = v === "assembled" ? 0.92 : 1;
 }
 document.querySelectorAll(".controls button").forEach((b) => b.onclick = () => view(b.dataset.v));
-Promise.all([load("base", "base.stl"), load("lid", "lid-assembled.stl"), load("board", "board-preview.stl")]).then(() => {
+Promise.all([load("base", "base.b64.txt"), load("lid", "lid-assembled.b64.txt"), load("board", "board-preview.b64.txt")]).then(() => {
   document.getElementById("loading").hidden = true; view("assembled");
 });
 size();
