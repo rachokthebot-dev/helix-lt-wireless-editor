@@ -35,8 +35,7 @@ try {
 
   // Work on FACTORY 1 01A.
   if ((await ev(() => [window.__hx.S.info.setlist, window.__hx.S.info.slot].join())) !== "0,0") {
-    await page.selectOption("#setlist", "0"); await settle();
-    await page.click('.item[data-p="0"]'); await settle();
+    await page.selectOption("#setlist", "0"); await settle(); // selects FACTORY 1's first preset, 01A
   }
   ok("loads FACTORY 1 01A", (await ev(() => [window.__hx.S.info.setlist, window.__hx.S.info.slot].join())) === "0,0");
   ok("lists 128 presets", (await page.locator(".item").count()) === 128);
@@ -156,7 +155,11 @@ try {
   // Presets: copy FACTORY 1 01A into empty USER 5 slots, rename, delete, undo, export, import, save.
   const src = 0;
   await page.click(`.item[data-p="${src}"]`, { button: "right" }); await page.click('#ctx button:has-text("Copy")'); await settle();
-  await page.selectOption("#setlist", "6"); await settle();
+  await page.selectOption("#setlist", "6"); await page.waitForTimeout(400);
+  const asked = await page.isVisible("#dlgOk");  // the edits above left 01A unsaved
+  if (asked) await page.click("#dlgOk");
+  await settle();
+  ok("asks before discarding unsaved edits when switching setlist", asked);
   const empties = [];
   const n5 = await ev(() => window.__hx.S.names);
   const first5 = Math.max(n5.findIndex((n) => n !== "New Preset"), 0);
