@@ -159,6 +159,8 @@ try {
   await page.selectOption("#setlist", "6"); await settle();
   const empties = [];
   const n5 = await ev(() => window.__hx.S.names);
+  const first5 = Math.max(n5.findIndex((n) => n !== "New Preset"), 0);
+  ok("switching setlist selects its first preset", (await ev(() => [window.__hx.S.info.setlist, window.__hx.S.info.slot].join())) === `6,${first5}`, `slot ${first5}`);
   for (let i = 127; i >= 0 && empties.length < 2; i--) if (n5[i] === "New Preset") empties.push(i); // HX Edit leaves real blank presets in unused slots
   ok("two empty slots in USER 5", empties.length === 2, empties.join(","));
   if (empties.length === 2) {

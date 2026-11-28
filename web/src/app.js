@@ -208,7 +208,13 @@ function renderRail() {
 $("setlist").onchange = async (e) => {
   const sl = +e.target.value;
   await op("Reading the setlist", async () => { S.names = await S.s.presets(sl); S.setlist = sl; renderRail(); });
+  await loadFirst(sl);
 };
+/** Selects the setlist's first preset that isn't empty (01A if they all are). */
+function loadFirst(sl) {
+  const i = S.names.findIndex((n) => n !== EMPTY);
+  return loadPreset(sl, Math.max(i, 0));
+}
 
 async function loadPreset(setlist, slot) {
   if (S.info.setlist === setlist && S.info.slot === slot) return;
@@ -701,7 +707,9 @@ $("filePick").onchange = async (e) => {
       S.names = await S.s.presets(sl);
       if (S.info.setlist === sl) { await S.s.selectPreset(sl, S.info.slot); S.info = await S.s.presetInfo(); await reloadDoc(); renderHeader(); setDirty(false); }
     });
-    S.hist = []; S.fut = []; paintUndo(); renderRail(); toast(`Imported ${j.name}`);
+    S.hist = []; S.fut = []; paintUndo(); renderRail();
+    await loadFirst(sl);
+    toast(`Imported ${j.name}`);
   } else if (kind === "snap") {
     if (j.format !== "helix-bridge-snapshot") return toast(`${f.name} isn't a snapshot file from this editor`);
     const k = target ?? active();
@@ -767,6 +775,8 @@ async function importHls(file) {
     S.names = await S.s.presets(sl);
     await afterRebuild(sl, S.info.slot, S.info.name);
   });
+  setDirty(false);
+  await loadFirst(sl);
   toast(`Imported ${inner.meta?.name ?? "the setlist"}`);
   showWarnings("Setlist imported", warnAll);
 }
