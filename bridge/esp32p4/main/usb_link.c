@@ -380,6 +380,10 @@ static void audio_start_task(void *arg)
     // As Linux snd-usb-audio does (usbmon trace, ~/claude/lab/linux-vm/traces): rate read above, capture
     // interface to alt 1, IN polling running, then ~200 ms later playback to alt 1. The Helix's first real IN
     // packet comes ~60 ms after that, and only then does the host start OUT (implicit feedback: capture paces playback).
+    // Both streaming interfaces to alt 0 first. A stream cut off without that (reflash, unplug, port power
+    // cycle) leaves the Helix sending only empty packets on the next start.
+    set_interface(dev, OUT_IFACE, 0); set_interface(dev, AUDIO_IFACE, 0);
+    vTaskDelay(pdMS_TO_TICKS(50));
     set_interface(dev, AUDIO_IFACE, AUDIO_ALT);
     s_audio_on = true;
     for (int i = 0; i < AUDIO_XFERS; i++) {
@@ -390,6 +394,7 @@ static void audio_start_task(void *arg)
         else ESP_LOGE(TAG, "audio: submit failed");
     }
     vTaskDelay(pdMS_TO_TICKS(200));
+    // The playback interface must be at alt 1 too, or capture stays empty; OUT packets themselves are not needed.
     if (PLAY_SILENCE) { s_out_dev = dev; set_interface(dev, OUT_IFACE, 1); }
     ESP_LOGI(TAG, "audio: streaming the Helix's output, %u Hz, %d channels (metering 1/2)", rate, AUDIO_CHANNELS);
     vTaskDelete(NULL);
