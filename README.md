@@ -51,6 +51,11 @@ that glows through the top. Print the two STLs with no supports in white or
 natural PLA/PETG. Dimensions, hardware list and fit-check instructions are in
 [`housing/README.md`](housing/README.md).
 
+The ESP32-P4 version ([`bridge/esp32p4/`](bridge/esp32p4/)) also records the Helix's USB
+audio, to meter its loudness. Getting real samples out of the Helix from a small USB host
+takes two non-obvious steps; they are written up in
+[`docs/helix-usb-audio.md`](docs/helix-usb-audio.md).
+
 ## Getting started
 
 ### 1. Build and flash the bridge firmware (ESP-IDF 5.5)
