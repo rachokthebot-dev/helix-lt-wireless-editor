@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "wifi.c" "usb_link.c" "web.c" "led.c"
+idf_component_register(SRCS "main.c" "wifi.c" "usb_link.c" "web.c" "led.c" "meter.c"
                        INCLUDE_DIRS "."
                        PRIV_REQUIRES usb esp_wifi esp_netif nvs_flash esp_event lwip esp_http_server spiffs esp_timer esp_app_format)
 # The web editor, built by ../../web/build.sh into web/dist, goes into the www partition.

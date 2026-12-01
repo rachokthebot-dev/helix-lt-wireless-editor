@@ -63,6 +63,23 @@ static esp_err_t usb_reset_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, ok ? "USB port power-cycled\n" : "busy: a client holds the Helix\n");
 }
 
+static esp_err_t audio_dump_handler(httpd_req_t *req)
+{
+    static uint8_t buf[32 * 224];
+    size_t n = usb_link_audio_dump(buf, sizeof(buf));
+    httpd_resp_set_type(req, "application/octet-stream");
+    return httpd_resp_send(req, (const char *)buf, n);
+}
+
+static esp_err_t usb_desc_handler(httpd_req_t *req)
+{
+    static uint8_t buf[4096];
+    size_t n = usb_link_config_desc(buf, sizeof(buf));
+    httpd_resp_set_type(req, "application/octet-stream");
+    if (!n) httpd_resp_set_status(req, "404 Not Found");
+    return httpd_resp_send(req, (const char *)buf, n);
+}
+
 static esp_err_t status_redirect(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "302 Found");
@@ -72,12 +89,13 @@ static esp_err_t status_redirect(httpd_req_t *req)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
-    char body[384];
+    char body[900], audio[420];
+    usb_link_audio_stats(audio, sizeof(audio));
     int owner = bridge_owner();
     const esp_app_desc_t *app = esp_app_get_description();  // version = git describe at build time
     snprintf(body, sizeof(body),
-             "{\"version\":\"%s\",\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
-             app->version, app->date, app->time, (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
+             "{\"audio\":%s,\"version\":\"%s\",\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
+             audio, app->version, app->date, app->time, (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
              owner == OWNER_WS ? "web" : owner == OWNER_TCP ? "tcp" : "none", (unsigned)esp_get_free_heap_size());
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -98,8 +116,41 @@ void web_kick(void)
     if (fd >= 0) httpd_sess_trigger_close(s_server, fd);
 }
 
+// ---- /meter: loudness readings, one small JSON text frame per 100 ms, to every listener ----
+#define METER_MAX 3
+static volatile int s_meter_fd[METER_MAX] = { -1, -1, -1 };
+
+void web_meter_send(const char *json, size_t len)
+{
+    for (int i = 0; i < METER_MAX; i++) {
+        int fd = s_meter_fd[i];
+        if (fd < 0) continue;
+        httpd_ws_frame_t f = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)json, .len = len };
+        if (httpd_ws_send_frame_async(s_server, fd, &f) != ESP_OK) s_meter_fd[i] = -1;
+    }
+}
+
+static esp_err_t meter_opened(httpd_req_t *req)
+{
+    int fd = httpd_req_to_sockfd(req);
+    for (int i = 0; i < METER_MAX; i++) if (s_meter_fd[i] < 0) { s_meter_fd[i] = fd; return ESP_OK; }
+    return ESP_FAIL; // full: the server closes it
+}
+
+static esp_err_t meter_handler(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) return ESP_OK;
+    httpd_ws_frame_t f = { 0 };
+    uint8_t scratch[64];
+    if (httpd_ws_recv_frame(req, &f, 0) != ESP_OK) return ESP_FAIL;   // listeners send nothing; drain and ignore
+    if (f.len > sizeof(scratch)) return ESP_FAIL;
+    f.payload = scratch;
+    return f.len ? httpd_ws_recv_frame(req, &f, f.len) : ESP_OK;
+}
+
 static void on_close(httpd_handle_t hd, int fd)
 {
+    for (int i = 0; i < METER_MAX; i++) if (s_meter_fd[i] == fd) s_meter_fd[i] = -1;
     if (fd == s_ws_fd) {
         s_ws_fd = -1;
         bridge_end(OWNER_WS);
@@ -199,14 +250,20 @@ void web_start(void)
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     cfg.close_fn = on_close;
     cfg.lru_purge_enable = true;
-    cfg.max_open_sockets = 4;
-    cfg.max_uri_handlers = 8;
+    cfg.max_open_sockets = 7;
+    cfg.max_uri_handlers = 12;
     if (httpd_start(&s_server, &cfg) != ESP_OK) { ESP_LOGE(TAG, "HTTP server failed to start"); return; }
     httpd_uri_t ws = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true, .ws_post_handshake_cb = ws_opened };
     httpd_uri_t files = { .uri = "/*", .method = HTTP_GET, .handler = file_handler };
     httpd_register_uri_handler(s_server, &ws);
+    httpd_uri_t meter = { .uri = "/meter", .method = HTTP_GET, .handler = meter_handler, .is_websocket = true, .ws_post_handshake_cb = meter_opened };
+    httpd_register_uri_handler(s_server, &meter);
     httpd_uri_t logu = { .uri = "/log", .method = HTTP_GET, .handler = log_handler };
     httpd_uri_t stat = { .uri = "/status.json", .method = HTTP_GET, .handler = status_handler };
+    httpd_uri_t adump = { .uri = "/audio-dump", .method = HTTP_GET, .handler = audio_dump_handler };
+    httpd_register_uri_handler(s_server, &adump);
+    httpd_uri_t usbdesc = { .uri = "/usb-desc", .method = HTTP_GET, .handler = usb_desc_handler };
+    httpd_register_uri_handler(s_server, &usbdesc);
     httpd_uri_t usbreset = { .uri = "/usb-reset", .method = HTTP_POST, .handler = usb_reset_handler };
     httpd_register_uri_handler(s_server, &usbreset);
     httpd_uri_t statpage = { .uri = "/status", .method = HTTP_GET, .handler = status_redirect };

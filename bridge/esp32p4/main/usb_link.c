@@ -2,6 +2,8 @@
 // clears both endpoint halts, keeps one IN transfer in flight and does
 // blocking OUT writes. Mirrors HelixUSB/LibUSBPipe.swift.
 #include <string.h>
+#include <math.h>
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -198,6 +200,220 @@ static void in_cb(usb_transfer_t *t)
 static void out_cb(usb_transfer_t *t) { xSemaphoreGive(s_out_done); }
 static void ctrl_cb(usb_transfer_t *t) { xSemaphoreGive(s_ctrl_done); }
 
+// ---- USB audio: the Helix's output (interface 3 alt 1, isochronous IN 0x83) into the loudness meter ----
+// 8 channels of 24-bit audio in 4-byte slots, up to 7 frames per 125 us microframe. Runs while the Helix
+// is attached, independent of editor sessions on interface 0.
+#define AUDIO_IFACE 3
+#define AUDIO_ALT 1
+#define AUDIO_EP 0x83
+#define AUDIO_MPS 224
+#define AUDIO_CHANNELS 8
+#define AUDIO_CLOCK_ID 0x10   // the clock source entity in the Helix's audio control interface
+#define AUDIO_PKTS 8          // 1 ms per transfer, as Line 6's own driver requests
+#define AUDIO_XFERS 8
+static usb_transfer_t *s_ax[AUDIO_XFERS], *s_actrl, *s_ox[AUDIO_XFERS];
+static volatile bool s_audio_on;
+static volatile int s_audio_inflight;
+// Silent audio to the Helix (interface 2 alt 1, isochronous OUT 0x03): its capture endpoint is an implicit-feedback
+// endpoint, paired with this one, and may only run while the host also plays. 6 frames of 8 x 32-bit zeros per microframe.
+#define OUT_IFACE 2
+#define OUT_EP 0x03
+#define OUT_PKT 192
+#define PLAY_SILENCE 1   // the Helix streams only full duplex: macOS switches interfaces 2 and 3 to alt 1 even to record
+static volatile int s_out_inflight;
+static volatile uint32_t s_ox_done, s_ox_ok; static volatile int s_ox_last = -1;
+static volatile uint32_t s_op_ok, s_op_bad; static volatile int s_op_status = -1, s_op_actual = -1;
+// Diagnostic: a quiet 440 Hz tone on USB 1/2 (about -30 dBFS) instead of silence, to hear whether playback reaches the Helix.
+#define TEST_TONE 0
+static uint32_t s_tone_phase;
+static void fill_tone(usb_transfer_t *t)
+{
+    if (!TEST_TONE) return;
+    int32_t *f = (int32_t *)t->data_buffer;
+    for (int n = 0; n < AUDIO_PKTS * 6; n++) {
+        float x = 0.125f * sinf(2.0f * 3.14159265f * 440.0f * (float)(s_tone_phase++ % 48000) / 48000.0f);
+        int32_t v = (int32_t)(x * 2147483647.0f) & 0xFFFFFF00;
+        f[n * 8 + 0] = v; f[n * 8 + 1] = v;
+    }
+}
+static void audio_out_cb(usb_transfer_t *t)
+{
+    for (int i = 0; i < t->num_isoc_packets; i++) {
+        if (t->isoc_packet_desc[i].status == USB_TRANSFER_STATUS_COMPLETED) s_op_ok++; else { s_op_bad++; s_op_status = t->isoc_packet_desc[i].status; }
+        s_op_actual = t->isoc_packet_desc[i].actual_num_bytes;
+    }
+    fill_tone(t);
+    s_ox_done++; s_ox_last = t->status; if (t->status == USB_TRANSFER_STATUS_COMPLETED) s_ox_ok++;
+    if (s_audio_on && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED
+        && usb_host_transfer_submit(t) == ESP_OK) return;
+    s_out_inflight--;
+}
+static SemaphoreHandle_t s_actrl_done;
+
+static volatile uint32_t s_ax_nonzero; static volatile int s_ax_rem = -1, s_ax_nz_at = -1; static volatile uint8_t s_ax_sample[32]; static volatile int64_t s_ax_nz_ms;
+static volatile uint32_t s_ax_done, s_ax_pkts, s_ax_bytes, s_ax_bad; static volatile int s_ax_last = -1, s_ax_pkt_status = -1;
+void usb_link_audio_stats(char *out, size_t cap)
+{
+    char hex[65]; for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", s_ax_sample[i]);
+    int n0 = snprintf(out, cap, "{\"last_nz_ms\":%lld,\"nz_at\":%d,\"sample\":\"%s\",\"rest\":", (long long)s_ax_nz_ms, s_ax_nz_at, hex);
+    out += n0; cap -= n0;
+    snprintf(out, cap, "{\"out_pkt_ok\":%lu,\"out_pkt_bad\":%lu,\"out_pkt_status\":%d,\"out_pkt_actual\":%d,\"nonzero\":%lu,\"pkt0\":%d,\"out_xfers\":%lu,\"out_ok\":%lu,\"out_last\":%d,\"on\":%s,\"inflight\":%d,\"xfers\":%lu,\"pkts\":%lu,\"bytes\":%lu,\"bad\":%lu,\"last_status\":%d,\"pkt_status\":%d}",
+             (unsigned long)s_op_ok, (unsigned long)s_op_bad, s_op_status, s_op_actual, (unsigned long)s_ax_nonzero, s_ax_rem, (unsigned long)s_ox_done, (unsigned long)s_ox_ok, s_ox_last, s_audio_on ? "true" : "false", s_audio_inflight, (unsigned long)s_ax_done, (unsigned long)s_ax_pkts, (unsigned long)s_ax_bytes,
+             (unsigned long)s_ax_bad, s_ax_last, s_ax_pkt_status);
+    size_t m = strlen(out); if (m + 2 < cap) { out[m] = '}'; out[m + 1] = 0; }
+}
+
+// Playback silence, started once the Helix sends its first capture data (as Linux does).
+static usb_device_handle_t s_out_dev; static volatile bool s_out_started;
+static void start_out(void)
+{
+    s_out_started = true;
+    for (int i = 0; i < AUDIO_XFERS; i++) {
+        esp_err_t e = usb_host_transfer_submit(s_ox[i]);
+        if (e == ESP_OK) s_out_inflight++; else ESP_LOGE(TAG, "audio: OUT submit failed: %s", esp_err_to_name(e));
+    }
+}
+static uint8_t s_ax_dump[AUDIO_PKTS * AUDIO_MPS]; static volatile int s_ax_dump_want;
+size_t usb_link_audio_dump(uint8_t *out, size_t cap)
+{
+    s_ax_dump_want = 1;
+    for (int i = 0; i < 50 && s_ax_dump_want; i++) vTaskDelay(pdMS_TO_TICKS(10));
+    size_t n = sizeof(s_ax_dump) < cap ? sizeof(s_ax_dump) : cap;
+    memcpy(out, s_ax_dump, n);
+    return s_ax_dump_want ? 0 : n;
+}
+static void audio_cb(usb_transfer_t *t)
+{
+    if (s_ax_dump_want) { memcpy(s_ax_dump, t->data_buffer, sizeof(s_ax_dump)); s_ax_dump_want = 0; }
+    s_ax_done++; s_ax_last = t->status;
+    // Diagnostic: does data land in the buffer even when the reported length is 0?
+    for (int i = 0; i < AUDIO_PKTS * AUDIO_MPS; i++) if (t->data_buffer[i]) {
+        s_ax_nonzero++; s_ax_nz_at = i; memcpy((void *)s_ax_sample, t->data_buffer + (i & ~31), 32); s_ax_nz_ms = esp_timer_get_time() / 1000; break; }
+    s_ax_rem = t->isoc_packet_desc[0].actual_num_bytes;
+    if (t->status == USB_TRANSFER_STATUS_COMPLETED) {
+        for (int i = 0; i < t->num_isoc_packets; i++) {
+            usb_isoc_packet_desc_t *d = &t->isoc_packet_desc[i];
+            if (d->status != USB_TRANSFER_STATUS_COMPLETED) { s_ax_bad++; s_ax_pkt_status = d->status; }
+            if (d->actual_num_bytes) { s_ax_pkts++; s_ax_bytes += d->actual_num_bytes; }
+            if (d->status == USB_TRANSFER_STATUS_COMPLETED && d->actual_num_bytes)
+                meter_feed(t->data_buffer + i * AUDIO_MPS, d->actual_num_bytes, AUDIO_CHANNELS);
+        }
+        if (s_out_dev && !s_out_started && s_ax_pkts) start_out();
+    }
+    memset(t->data_buffer, 0, AUDIO_PKTS * AUDIO_MPS);
+    if (s_audio_on && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED
+        && usb_host_transfer_submit(t) == ESP_OK) return;
+    s_audio_inflight--;
+}
+static void actrl_cb(usb_transfer_t *t) { xSemaphoreGive(s_actrl_done); }
+
+// The stream's sample rate: UAC2 GET CUR of the clock source's sampling frequency control.
+static unsigned audio_rate(usb_device_handle_t dev)
+{
+    usb_setup_packet_t *sp = (usb_setup_packet_t *)s_actrl->data_buffer;
+    sp->bmRequestType = 0xA1; sp->bRequest = 0x01; sp->wValue = 0x0100; sp->wIndex = AUDIO_CLOCK_ID << 8 | 1; sp->wLength = 4;
+    s_actrl->device_handle = dev; s_actrl->bEndpointAddress = 0; s_actrl->num_bytes = sizeof(usb_setup_packet_t) + 4;
+    xSemaphoreTake(s_actrl_done, 0);
+    if (usb_host_transfer_submit_control(s_client, s_actrl) != ESP_OK) return 0;
+    if (xSemaphoreTake(s_actrl_done, pdMS_TO_TICKS(1000)) != pdTRUE || s_actrl->status != USB_TRANSFER_STATUS_COMPLETED) return 0;
+    const uint8_t *r = s_actrl->data_buffer + sizeof(usb_setup_packet_t);
+    return r[0] | r[1] << 8 | r[2] << 16 | (unsigned)r[3] << 24;
+}
+
+// UAC2 SET CUR of the sampling frequency: some devices only start streaming once the host has set it.
+static bool audio_set_rate(usb_device_handle_t dev, unsigned rate)
+{
+    usb_setup_packet_t *sp = (usb_setup_packet_t *)s_actrl->data_buffer;
+    sp->bmRequestType = 0x21; sp->bRequest = 0x01; sp->wValue = 0x0100; sp->wIndex = AUDIO_CLOCK_ID << 8 | 1; sp->wLength = 4;
+    uint8_t *d = s_actrl->data_buffer + sizeof(usb_setup_packet_t);
+    d[0] = rate; d[1] = rate >> 8; d[2] = rate >> 16; d[3] = rate >> 24;
+    s_actrl->device_handle = dev; s_actrl->bEndpointAddress = 0; s_actrl->num_bytes = sizeof(usb_setup_packet_t) + 4;
+    xSemaphoreTake(s_actrl_done, 0);
+    if (usb_host_transfer_submit_control(s_client, s_actrl) != ESP_OK) return false;
+    return xSemaphoreTake(s_actrl_done, pdMS_TO_TICKS(1000)) == pdTRUE && s_actrl->status == USB_TRANSFER_STATUS_COMPLETED;
+}
+
+// SET_INTERFACE: usb_host_interface_claim() only selects the alternate setting's descriptors on our side;
+// the device keeps streaming nothing until it is told to switch.
+static bool set_interface(usb_device_handle_t dev, uint8_t iface, uint8_t alt)
+{
+    usb_setup_packet_t *sp = (usb_setup_packet_t *)s_actrl->data_buffer;
+    sp->bmRequestType = 0x01; sp->bRequest = 0x0B; sp->wValue = alt; sp->wIndex = iface; sp->wLength = 0;
+    s_actrl->device_handle = dev; s_actrl->bEndpointAddress = 0; s_actrl->num_bytes = sizeof(usb_setup_packet_t);
+    xSemaphoreTake(s_actrl_done, 0);
+    if (usb_host_transfer_submit_control(s_client, s_actrl) != ESP_OK) return false;
+    bool ok = xSemaphoreTake(s_actrl_done, pdMS_TO_TICKS(1000)) == pdTRUE && s_actrl->status == USB_TRANSFER_STATUS_COMPLETED;
+    if (!ok) ESP_LOGW(TAG, "audio: SET_INTERFACE %u alt %u failed", iface, alt);
+    return ok;
+}
+
+// UAC2 GET CUR of the clock-valid control (CS 0x02): true once the Helix's clock runs at the set rate.
+static int audio_clock_valid(usb_device_handle_t dev)
+{
+    usb_setup_packet_t *sp = (usb_setup_packet_t *)s_actrl->data_buffer;
+    sp->bmRequestType = 0xA1; sp->bRequest = 0x01; sp->wValue = 0x0200; sp->wIndex = AUDIO_CLOCK_ID << 8 | 1; sp->wLength = 1;
+    s_actrl->device_handle = dev; s_actrl->bEndpointAddress = 0; s_actrl->num_bytes = sizeof(usb_setup_packet_t) + 1;
+    xSemaphoreTake(s_actrl_done, 0);
+    if (usb_host_transfer_submit_control(s_client, s_actrl) != ESP_OK) return -1;
+    if (xSemaphoreTake(s_actrl_done, pdMS_TO_TICKS(1000)) != pdTRUE || s_actrl->status != USB_TRANSFER_STATUS_COMPLETED) return -1;
+    return s_actrl->data_buffer[sizeof(usb_setup_packet_t)];
+}
+
+// Runs in its own task: the control request and the interface claim wait on the client task's event loop.
+static void audio_start_task(void *arg)
+{
+    usb_device_handle_t dev = arg;
+    unsigned rate = audio_rate(dev);
+    if (!rate) { ESP_LOGW(TAG, "audio: no sample rate from the Helix; assuming 48 kHz"); rate = 48000; }
+    meter_set_rate(rate);
+    esp_err_t r = PLAY_SILENCE ? usb_host_interface_claim(s_client, dev, OUT_IFACE, 1) : ESP_FAIL;
+    if (PLAY_SILENCE && r != ESP_OK) ESP_LOGE(TAG, "audio: claim of the playback interface failed: %s", esp_err_to_name(r));
+    else for (int i = 0; i < AUDIO_XFERS; i++) {
+        s_ox[i]->device_handle = dev; s_ox[i]->bEndpointAddress = OUT_EP; s_ox[i]->num_bytes = AUDIO_PKTS * OUT_PKT;
+        s_ox[i]->callback = audio_out_cb;
+        memset(s_ox[i]->data_buffer, 0, AUDIO_PKTS * OUT_PKT);
+        fill_tone(s_ox[i]);
+        for (int k = 0; k < AUDIO_PKTS; k++) s_ox[i]->isoc_packet_desc[k].num_bytes = OUT_PKT;
+    }
+    r = usb_host_interface_claim(s_client, dev, AUDIO_IFACE, AUDIO_ALT);
+    if (r != ESP_OK) { ESP_LOGE(TAG, "audio: claim failed: %s", esp_err_to_name(r)); vTaskDelete(NULL); }
+    // As Linux snd-usb-audio does (usbmon trace, ~/claude/lab/linux-vm/traces): rate read above, capture
+    // interface to alt 1, IN polling running, then ~200 ms later playback to alt 1. The Helix's first real IN
+    // packet comes ~60 ms after that, and only then does the host start OUT (implicit feedback: capture paces playback).
+    set_interface(dev, AUDIO_IFACE, AUDIO_ALT);
+    s_audio_on = true;
+    for (int i = 0; i < AUDIO_XFERS; i++) {
+        s_ax[i]->device_handle = dev; s_ax[i]->bEndpointAddress = AUDIO_EP; s_ax[i]->num_bytes = AUDIO_PKTS * AUDIO_MPS;
+        s_ax[i]->callback = audio_cb;
+        for (int k = 0; k < AUDIO_PKTS; k++) s_ax[i]->isoc_packet_desc[k].num_bytes = AUDIO_MPS;
+        if (usb_host_transfer_submit(s_ax[i]) == ESP_OK) s_audio_inflight++;
+        else ESP_LOGE(TAG, "audio: submit failed");
+    }
+    vTaskDelay(pdMS_TO_TICKS(200));
+    if (PLAY_SILENCE) { s_out_dev = dev; set_interface(dev, OUT_IFACE, 1); }
+    ESP_LOGI(TAG, "audio: streaming the Helix's output, %u Hz, %d channels (metering 1/2)", rate, AUDIO_CHANNELS);
+    vTaskDelete(NULL);
+}
+
+// Called from the client task when the Helix goes away: stop the stream and release the interface.
+static void audio_stop(void)
+{
+    if (!s_audio_on) return;
+    s_audio_on = false;
+    s_out_dev = NULL; s_out_started = false;
+    usb_host_endpoint_halt(s_dev, AUDIO_EP);
+    usb_host_endpoint_flush(s_dev, AUDIO_EP);
+    for (int i = 0; i < 100 && s_audio_inflight > 0; i++) usb_host_client_handle_events(s_client, pdMS_TO_TICKS(10));
+    usb_host_endpoint_halt(s_dev, OUT_EP);
+    usb_host_endpoint_flush(s_dev, OUT_EP);
+    for (int i = 0; i < 100 && s_out_inflight > 0; i++) usb_host_client_handle_events(s_client, pdMS_TO_TICKS(10));
+    usb_host_endpoint_clear(s_dev, AUDIO_EP);
+    usb_host_endpoint_clear(s_dev, OUT_EP);
+    usb_host_interface_release(s_client, s_dev, AUDIO_IFACE);
+    usb_host_interface_release(s_client, s_dev, OUT_IFACE);
+    ESP_LOGI(TAG, "audio: stopped");
+}
+
 static void open_device(uint8_t addr)
 {
     usb_device_handle_t dev;
@@ -215,6 +431,7 @@ static void open_device(uint8_t addr)
              info.speed == USB_SPEED_HIGH ? "high" : info.speed == USB_SPEED_FULL ? "full" : "low");
     s_dev = dev;
     led_helix(true);
+    if (info.speed == USB_SPEED_HIGH) xTaskCreate(audio_start_task, "audio_start", 4096, dev, 5, NULL);
 }
 
 static void client_task(void *arg)
@@ -237,6 +454,7 @@ static void client_task(void *arg)
             while (s_on_rx) {
                 usb_host_client_handle_events(s_client, pdMS_TO_TICKS(10));
             }
+            audio_stop();
             usb_host_device_close(s_client, s_dev);
             s_dev = NULL;
             led_helix(false);
@@ -256,6 +474,11 @@ void usb_link_start(void)
     ESP_ERROR_CHECK(usb_host_transfer_alloc(IN_SIZE, 0, &s_in));
     ESP_ERROR_CHECK(usb_host_transfer_alloc(OUT_MAX, 0, &s_out));
     ESP_ERROR_CHECK(usb_host_transfer_alloc(64, 0, &s_ctrl));
+    ESP_ERROR_CHECK(usb_host_transfer_alloc(64, 0, &s_actrl));
+    s_actrl->callback = actrl_cb;
+    s_actrl_done = xSemaphoreCreateBinary();
+    for (int i = 0; i < AUDIO_XFERS; i++) ESP_ERROR_CHECK(usb_host_transfer_alloc(AUDIO_PKTS * AUDIO_MPS, AUDIO_PKTS, &s_ax[i]));
+    for (int i = 0; i < AUDIO_XFERS; i++) ESP_ERROR_CHECK(usb_host_transfer_alloc(AUDIO_PKTS * OUT_PKT, AUDIO_PKTS, &s_ox[i]));
     s_in->callback = in_cb;
     s_out->callback = out_cb;
     s_ctrl->callback = ctrl_cb;
@@ -264,6 +487,16 @@ void usb_link_start(void)
 }
 
 bool usb_link_ready(void) { return s_dev != NULL; }
+
+// The Helix's configuration descriptor, raw (for working out its USB audio interfaces).
+size_t usb_link_config_desc(uint8_t *out, size_t cap)
+{
+    const usb_config_desc_t *c;
+    if (!s_dev || usb_host_get_active_config_descriptor(s_dev, &c) != ESP_OK) return 0;
+    size_t n = c->wTotalLength < cap ? c->wTotalLength : cap;
+    memcpy(out, c, n);
+    return n;
+}
 
 // Switches the Type-A port's power off and on: the Helix sees the host go away and come back,
 // which may clear a wedged editor session without a power cycle of the Helix itself.

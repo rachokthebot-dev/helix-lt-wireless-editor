@@ -26,17 +26,25 @@ void led_client(bool connected);
 void led_activity(void);      // a USB transfer went by
 void led_error(void);         // something failed; flashes red for a few seconds
 
+// Loudness meter (meter.c), fed by the USB audio stream (usb_link.c)
+void meter_set_rate(unsigned rate);
+void meter_feed(const uint8_t *data, size_t bytes, unsigned channels);
+
 // Web side (web.c)
 void web_start(void);
 void web_log_start(void);  // capture the log for /log
 void web_send(const uint8_t *data, size_t len); // one IN transfer to the WebSocket client
 void web_kick(void);
+void web_meter_send(const char *json, size_t len); // one reading to every /meter listener
 
 // USB side (usb_link.c)
 typedef void (*usb_rx_fn)(const uint8_t *data, size_t len); // one IN transfer
 void usb_link_start(void);
 bool usb_link_ready(void);                  // Helix enumerated
-bool usb_link_power_cycle(void);            // port power off/on; false if a client holds the Helix
+bool usb_link_power_cycle(void);
+size_t usb_link_config_desc(uint8_t *out, size_t cap);
+void usb_link_audio_stats(char *out, size_t cap);
+size_t usb_link_audio_dump(uint8_t *out, size_t cap);   // one raw capture transfer   // JSON counters for /status.json   // raw configuration descriptor, 0 if no Helix            // port power off/on; false if a client holds the Helix
 bool usb_session_open(usb_rx_fn on_rx);     // claim + clear halts + start reading
 int  usb_session_write(const uint8_t *data, size_t len, uint32_t timeout_ms); // 0 ok, -1 failed
 int  usb_session_write_burst(const uint8_t *buf, size_t len); // several frames, paced by the Helix's acks
