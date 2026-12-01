@@ -1,0 +1,170 @@
+<title>C6 Flash Wiring</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@600&display=swap">
+<style>
+/* Layout: bench wiring sheet. The diagram first (two boards, five wires), then the wire list and the steps. */
+:root {
+  --bg: #f2f4f1; --paper: #ffffff; --fg: #191c1a; --muted: #5b625d; --line: #d5dad4;
+  --board: #1f5c47; --board-edge: #174636; --pin: #e8c66a; --chip: #2a2f2c; --silk: #f3f6f2;
+  --w-rx: #2f8f4e; --w-tx: #2f6fd6; --w-gnd: #3a3f3c; --w-en: #c9a400; --w-boot: #e07a1f;
+  --display: "Space Grotesk", "Avenir Next", system-ui, sans-serif;
+  --body: "Inter", -apple-system, "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121513; --paper: #1a1e1c; --fg: #e7ebe8; --muted: #9aa39d; --line: #2d3430;
+  --board: #1d5a45; --board-edge: #2b7a5e; --chip: #0e1110; --w-gnd: #b9c0bb; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121513; --paper: #1a1e1c; --fg: #e7ebe8; --muted: #9aa39d; --line: #2d3430;
+  --board: #1d5a45; --board-edge: #2b7a5e; --chip: #0e1110; --w-gnd: #b9c0bb; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 var(--body); }
+.wrap { max-width: 1080px; margin: 0 auto; padding-block: 24px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 20px; }
+h1, h2 { font-family: var(--display); margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(24px, 4vw, 32px); }
+h2 { font-size: 18px; }
+p { margin: 0; }
+.lede { color: var(--muted); max-width: 68ch; }
+.sheet { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 12px; overflow-x: auto; }
+.sheet svg { display: block; width: 100%; min-width: 720px; height: auto; }
+.cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 820px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+section { display: grid; gap: 10px; min-width: 0; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; padding: 0 8px 6px 0; }
+td { padding: 8px 8px 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+td.pin { font-family: var(--mono); font-size: 13px; white-space: nowrap; }
+.sw { display: inline-block; width: 22px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
+ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.note { font-size: 14px; color: var(--muted); border-left: 3px solid var(--w-boot); padding: 4px 0 4px 12px; }
+.note b { color: var(--fg); }
+code { font-family: var(--mono); font-size: 13px; }
+</style>
+
+<div class="wrap">
+  <h1>Flash the P4-NANO's C6 with the Saola</h1>
+  <p class="lede">The Saola's USB-serial chip becomes the programmer once its own ESP32-S2 is held in reset. Five wires: two for serial, one shared ground, one to hold the S2 in reset, one to put the C6 in flashing mode. Both boards run at 3.3 V logic, so no level shifting is needed.</p>
+
+  <div class="sheet">
+  <svg viewBox="0 0 1000 560" role="img" aria-label="P2 is the right-hand header of the P4 with USB-C at the top; even pins are the outer row. Saola-1 J3 pin 2 RST to J3 pin 1 G. Saola J3 pin 5 (44) to P4 header P2 pin 20, C6 RX. Saola J3 pin 6 (43) to P2 pin 22, C6 TX. Saola J2 pin 21 G to P2 pin 18 GND. On the P4, P2 pin 24 C6 IO9 to P2 pin 26 GND.">
+    <defs>
+      <style>
+        .lbl { font: 600 13px var(--display); fill: var(--fg); }
+        .sub { font: 11px var(--body); fill: var(--muted); }
+        .pn { font: 600 10.5px var(--mono); fill: var(--silk); }
+        .pl { font: 500 10.5px var(--mono); fill: var(--muted); }
+        .hot { font: 600 11px var(--mono); }
+        .wire { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+      </style>
+    </defs>
+
+    <!-- ===== Saola-1 (left). Headers drawn as on the board, pin 1 at the right end of each row ===== -->
+    <text x="40" y="40" class="lbl">ESP32-S2-Saola-1</text>
+    <text x="40" y="57" class="sub">plugged into the Mac by micro-USB (CP2102N)</text>
+    <rect x="28" y="80" width="424" height="230" rx="10" fill="var(--board)" stroke="var(--board-edge)" stroke-width="2"/>
+    <rect x="4" y="160" width="36" height="64" rx="5" fill="#c9ced2" stroke="#8a9096"/>
+    <text x="22" y="244" class="sub" text-anchor="middle">USB</text>
+    <rect x="190" y="150" width="120" height="86" rx="6" fill="var(--chip)"/>
+    <text x="250" y="198" class="pn" text-anchor="middle">ESP32-S2</text>
+    <text x="250" y="214" class="pn" text-anchor="middle" opacity=".7">held in reset</text>
+    <!-- J2 row (top), pins 15..21 shown -->
+    <text x="440" y="140" class="pl" text-anchor="end">J2 · top edge</text>
+    <g id="j2">
+      <!-- pin 21 G at x=90, pin 20 5V at x=110 ... -->
+    </g>
+    <!-- J3 row (bottom), pins 1..8 shown -->
+    <text x="40" y="262" class="pl">J3 · bottom edge</text>
+
+    <!-- ===== P4-NANO header P2 (right), drawn like the schematic: odd pins left column, even pins right ===== -->
+    <text x="640" y="30" class="lbl">ESP32-P4-NANO · header P2</text>
+    <text x="640" y="46" class="sub">right-hand header with the USB-C port at the top</text>
+    <rect x="672" y="74" width="104" height="420" rx="8" fill="var(--board)" stroke="var(--board-edge)" stroke-width="2"/>
+    <text x="724" y="512" class="pl" text-anchor="middle">board edge →</text>
+    <g id="p2"></g>
+
+    <!-- wires drawn by script below so the pin coordinates stay in one place -->
+    <g id="wires"></g>
+  </svg>
+  </div>
+
+  <div class="cols">
+    <section>
+      <h2>Wires</h2>
+      <table>
+        <thead><tr><th>Wire</th><th>From</th><th>To</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td><span class="sw" style="background:var(--w-en)"></span>1</td><td class="pin">Saola J3-2 RST</td><td class="pin">Saola J3-1 G</td><td>Holds the S2 in reset so only its USB-serial chip talks</td></tr>
+          <tr><td><span class="sw" style="background:var(--w-rx)"></span>2</td><td class="pin">Saola J3-5 "44"</td><td class="pin">P4 P2-20 C6_U0RXD</td><td>Mac → C6. Pin 44 carries the serial chip's transmit line</td></tr>
+          <tr><td><span class="sw" style="background:var(--w-tx)"></span>3</td><td class="pin">Saola J3-6 "43"</td><td class="pin">P4 P2-22 C6_U0TXD</td><td>C6 → Mac</td></tr>
+          <tr><td><span class="sw" style="background:var(--w-gnd)"></span>4</td><td class="pin">Saola J2-21 G</td><td class="pin">P4 P2-18 GND</td><td>Common ground</td></tr>
+          <tr><td><span class="sw" style="background:var(--w-boot)"></span>5</td><td class="pin">P4 P2-24 C6_IO9</td><td class="pin">P4 P2-26 GND</td><td>C6 starts in flashing mode. <b>Remove after flashing</b></td></tr>
+        </tbody>
+      </table>
+      <p class="note"><b>Where P2 is.</b> Hold the P4 with its USB-C port at the top: P2 is the vertical header on the right-hand edge, next to the C6 module and the MIC. Pin 1 (square pad, labelled 5V) is at the top of the inner row; the even pins are the outer row along the board edge. The C6 pins are the 2nd to 4th from the bottom of that outer row, with GND on the bottom pin (26) and on pin 18 just above them. From Waveshare's pinout image and the schematic.</p>
+    </section>
+    <section>
+      <h2>Steps</h2>
+      <ol>
+        <li>Unplug the Saola's old Helix wires (J2-20, J3-1, J3-19, J3-20). J3-1 is needed for wire 1.</li>
+        <li>With both boards unplugged, connect wires 1 to 5.</li>
+        <li>Plug the Saola into the Mac. Its LED stays off: the S2 is held in reset.</li>
+        <li>Plug the P4 into the Mac. At start-up the P4 resets the C6 (its GPIO54), and with IO9 grounded the C6 starts in flashing mode.</li>
+        <li>Tell Claude. It flashes the C6 with esp-hosted 3.1.0 through the Saola's port (<code>/dev/cu.usbserial-21130</code>).</li>
+        <li>Remove wire 5 and unplug and replug the P4. The C6 now runs the new firmware.</li>
+      </ol>
+    </section>
+  </div>
+</div>
+
+<script>
+// Pin coordinates in one place; the headers and the wires are drawn from them.
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs, parent, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; parent.appendChild(e); return e; };
+const svg = document.querySelector("svg"), wires = document.getElementById("wires");
+
+// Saola rows: pin 1 at the right end. Spacing 20.
+const S = 20, SX1 = 432; // x of pin 1
+const j2 = { y: 92, n: 21, names: ["3V3", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "5V", "G"] };
+const j3 = { y: 298, n: 21, names: ["G", "RST", "46", "45", "44", "43", "42", "41", "40", "39", "38", "37", "36", "35", "34", "33", "26", "21", "20", "19", "18"] };
+const sx = (pin) => SX1 - (pin - 1) * (S - 1);
+const USED = { j2: [21], j3: [1, 2, 5, 6] };
+for (const [key, row] of [["j2", j2], ["j3", j3]]) {
+  for (let p = 1; p <= row.n; p++) {
+    const used = USED[key].includes(p), x = sx(p);
+    el("rect", { x: x - 6, y: row.y - 6, width: 12, height: 12, rx: p === 1 ? 1 : 6, fill: used ? "var(--pin)" : "#9aa59e", stroke: "var(--board-edge)" }, svg);
+    const ty = key === "j2" ? row.y + 24 : row.y - 14;
+    el("text", { x, y: ty, class: "pn", "text-anchor": "middle", opacity: used ? 1 : 0.55 }, svg, row.names[p - 1]);
+  }
+}
+// pin numbers under the used Saola pins
+
+// P4 P2 as it sits on the board (USB-C at the top): odd pins in the inner row, even pins in the outer row along the edge.
+const PX = { odd: 700, even: 750 }, PY0 = 96, PS = 31;
+const P2 = { 2: "VO4", 4: "GND", 6: "GPIO0", 8: "GPIO1", 10: "GND", 12: "GPIO6", 14: "GPIO53", 16: "GPIO48", 18: "GND", 20: "C6 RX", 22: "C6 TX", 24: "C6 IO9", 26: "GND" };
+const px = (p) => (p % 2 ? PX.odd : PX.even), py = (p) => PY0 + Math.floor((p - 1) / 2) * PS;
+const USED_P2 = [18, 20, 22, 24, 26];
+for (let p = 1; p <= 26; p++) {
+  const used = USED_P2.includes(p);
+  el("rect", { x: px(p) - 7, y: py(p) - 7, width: 14, height: 14, rx: p === 1 ? 1 : 7, fill: used ? "var(--pin)" : "#9aa59e", stroke: "var(--board-edge)" }, svg);
+  // numbers between the two rows, clear of the wires that arrive from the edge side
+  el("text", { x: p % 2 ? px(p) + 11 : px(p) - 11, y: py(p) + 4, class: "pn", "text-anchor": p % 2 ? "start" : "end", opacity: used ? 1 : 0.6, "font-size": "9.5" }, svg, String(p));
+  if (p % 2 === 0 && P2[p]) el("text", { x: 832, y: py(p) + 4, class: used ? "hot" : "pl", fill: used ? "var(--fg)" : "var(--muted)" }, svg, `${p} · ${P2[p]}`);
+}
+el("text", { x: 664, y: py(1) + 4, class: "pl", "text-anchor": "end" }, svg, "pin 1 · square pad · 5V →");
+
+// Wires
+const wire = (d, color) => el("path", { d, class: "wire", stroke: `var(${color})` }, wires);
+const dot = (x, y, color) => el("circle", { cx: x, cy: y, r: 5, fill: `var(${color})` }, wires);
+// 1: RST -> G, the two J3 pins at the right end, looped just below the row
+wire(`M${sx(2)},${j3.y} v18 H${sx(1)} V${j3.y}`, "--w-en"); dot(sx(2), j3.y, "--w-en"); dot(sx(1), j3.y, "--w-en");
+// 3: J3-6 "43" -> P2-22, under the P4 and up the edge side
+wire(`M${sx(6)},${j3.y} V524 H790 V${py(22)} H${px(22)}`, "--w-tx"); dot(sx(6), j3.y, "--w-tx"); dot(px(22), py(22), "--w-tx");
+// 2: J3-5 "44" -> P2-20, hopping over wire 3's run
+const hopY = 524;
+wire(`M${sx(5)},${j3.y} V${hopY - 10} A10,10 0 0 1 ${sx(5)},${hopY + 10} V540 H806 V${py(20)} H${px(20)}`, "--w-rx"); dot(sx(5), j3.y, "--w-rx"); dot(px(20), py(20), "--w-rx");
+// 4: J2-21 G over the top, down the edge side to P2-18
+wire(`M${sx(21)},${j2.y} V66 H820 V${py(18)} H${px(18)}`, "--w-gnd"); dot(sx(21), j2.y, "--w-gnd"); dot(px(18), py(18), "--w-gnd");
+// 5: P2-24 to P2-26, a short jumper on the outer row
+wire(`M${px(24)},${py(24)} h22 V${py(26)} H${px(26)}`, "--w-boot"); dot(px(24), py(24), "--w-boot"); dot(px(26), py(26), "--w-boot");
+el("text", { x: 600, y: 470, class: "hot", fill: "var(--w-boot)", "text-anchor": "end" }, svg, "wire 5: remove after flashing");
+</script>

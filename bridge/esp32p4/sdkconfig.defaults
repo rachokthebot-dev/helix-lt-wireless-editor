@@ -1,0 +1,18 @@
+CONFIG_IDF_TARGET="esp32p4"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_FREERTOS_HZ=1000
+CONFIG_LWIP_LOCAL_HOSTNAME="helixbridge"
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_HTTPD_MAX_URI_LEN=256
+# The Waveshare ESP32-P4-NANO: 32 MB PSRAM, Wi-Fi on an ESP32-C6 over SDIO.
+CONFIG_SPIRAM=y
+CONFIG_ESP_WIFI_REMOTE_LIBRARY_HOSTED=y
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+# At high speed the Helix describes editor, audio, MIDI and HID interfaces: far more than the default 256 bytes.
+CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=4096
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y
+# The C6 was reflashed over its UART (header P2, see ../c6-flash-wiring.html) with esp_hosted 3.1.0, matching
+# this host; the host's default streaming receive mode is what that firmware expects.

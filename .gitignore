@@ -23,3 +23,10 @@ housing/preview/*.stl
 housing/preview/*.b64.txt
 housing/cover.stl
 housing/plate.stl
+bridge/esp32p4/main/secrets.h
+bridge/esp32p4/build/
+bridge/esp32p4/managed_components/
+bridge/esp32p4/sdkconfig
+bridge/esp32p4/sdkconfig.old
+bridge/esp32p4/c6-backup/
+bridge/esp32s2/managed_components/

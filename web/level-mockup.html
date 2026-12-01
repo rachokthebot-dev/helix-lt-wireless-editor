@@ -1,0 +1,619 @@
+<title>Helix Bridge Level Meter</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: the editor shell (top bar, signal strip) with the new Level panel docked under the flow.
+   Mockup only: the signal is simulated. Tokens copied from web/src/style.css so it reads as the real app. */
+:root {
+  --bg: #eef0f3; --panel: #ffffff; --raised: #e7eaee; --line: #d3d8de; --wire: #8f97a1; --fg: #15181c; --muted: #5d6570;
+  --accent: #b97c06; --accent-fill: #f2b33d; --accent-ink: #1a1405; --ok: #1f9d58; --warn: #c98a00; --hot: #e2553a; --cool: #2f7fd6;
+  --glass: rgb(255 255 255 / .55); --glass-strong: rgb(255 255 255 / .78); --glass-edge: rgb(255 255 255 / .7); --glass-hi: rgb(255 255 255 / .9); --glass-line: rgb(20 24 28 / .08);
+  --amb1: rgb(242 179 61 / .30); --amb2: rgb(47 127 214 / .22); --amb3: rgb(224 50 47 / .16);
+  --meter-bg: rgb(20 24 28 / .06);
+  --display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --body: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121315; --panel: #1b1d20; --raised: #25282c; --line: #33373c; --wire: #6c737c; --fg: #e9ebee; --muted: #8d939b;
+  --accent: #f2b33d; --accent-fill: #f2b33d; --ok: #4fd18b; --warn: #f2c14d; --hot: #ff7a59; --cool: #5aa9ff;
+  --glass: rgb(36 39 44 / .52); --glass-strong: rgb(30 32 36 / .82); --glass-edge: rgb(255 255 255 / .12); --glass-hi: rgb(255 255 255 / .16); --glass-line: rgb(255 255 255 / .06);
+  --amb1: rgb(242 179 61 / .16); --amb2: rgb(47 127 214 / .18); --amb3: rgb(224 50 47 / .14); --meter-bg: rgb(255 255 255 / .06); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121315; --panel: #1b1d20; --raised: #25282c; --line: #33373c; --wire: #6c737c; --fg: #e9ebee; --muted: #8d939b;
+  --accent: #f2b33d; --accent-fill: #f2b33d; --ok: #4fd18b; --warn: #f2c14d; --hot: #ff7a59; --cool: #5aa9ff;
+  --glass: rgb(36 39 44 / .52); --glass-strong: rgb(30 32 36 / .82); --glass-edge: rgb(255 255 255 / .12); --glass-hi: rgb(255 255 255 / .16); --glass-line: rgb(255 255 255 / .06);
+  --amb1: rgb(242 179 61 / .16); --amb2: rgb(47 127 214 / .18); --amb3: rgb(224 50 47 / .14); --meter-bg: rgb(255 255 255 / .06); color-scheme: dark }
+
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100%; color: var(--fg); font-family: var(--body);
+  background: radial-gradient(60% 50% at 8% 0%, var(--amb1), transparent 70%), radial-gradient(50% 45% at 95% 12%, var(--amb2), transparent 70%),
+    radial-gradient(55% 50% at 55% 105%, var(--amb3), transparent 70%), var(--bg); background-attachment: fixed; }
+.glass { background: var(--glass); -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi), inset 0 -1px 0 var(--glass-line), 0 8px 28px rgb(0 0 0 / .10); }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; max-width: 1180px; margin: 0 auto; padding-block: 10px 28px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.mock { overflow-wrap: anywhere; line-height: 1.5 !important; font: 600 11px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+/* top bar (as in the editor) */
+.top { border-radius: 22px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 10px 16px; }
+.conn { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.preset { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.preset .slot { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+.preset .name { font-family: var(--display); font-size: 24px; font-weight: 700; white-space: nowrap; }
+.seg { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); }
+.seg button { padding: 6px 14px; border-radius: 999px; font-size: 14px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--fg); font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / .12); }
+.spacer { flex: 1; }
+.snaps { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.snap { padding: 6px 12px; border-radius: 999px; font-size: 13px; background: var(--glass); border: 1px solid var(--glass-edge); }
+.snap b { font-family: var(--mono); font-weight: 500; color: var(--muted); margin-right: 6px; }
+.snap[aria-pressed="true"] { background: var(--panel); font-weight: 600; box-shadow: 0 1px 4px rgb(0 0 0 / .12); }
+
+/* compact signal strip for context */
+.strip { border-radius: 22px; padding: 14px 18px; display: grid; gap: 8px; }
+.strip .row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.tile { flex: 0 0 auto; min-width: 92px; border-radius: 12px; padding: 7px 9px; border: 2px solid color-mix(in srgb, var(--c) 70%, transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 30%, var(--panel)), color-mix(in srgb, var(--c) 16%, var(--panel))); }
+.tile small { display: block; font-size: 9.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: color-mix(in srgb, var(--c) 62%, var(--fg)); }
+.tile span { font-family: var(--display); font-size: 14px; font-weight: 600; }
+.tile.io { --c: #98a1ab; }
+.tile.out { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.rowlabel { font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+
+/* the Level panel */
+.level { border-radius: 22px; padding: 18px 20px 20px; display: grid; gap: 18px; }
+.lhead { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.lhead h2 { margin: 0; font-family: var(--display); font-size: 22px; letter-spacing: .01em; }
+.src { font: 12px var(--mono); color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.src i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.target { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.target input { width: 74px; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: 600 15px var(--mono); text-align: right; }
+.target select { padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: 13px var(--body); }
+
+/* meter: a horizontal LUFS scale from -40 to 0 */
+.meter { position: relative; height: 54px; border-radius: 12px; background: var(--meter-bg); overflow: hidden; }
+.meter .band { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--ok) 18%, transparent); border-left: 1px dashed color-mix(in srgb, var(--ok) 60%, transparent); border-right: 1px dashed color-mix(in srgb, var(--ok) 60%, transparent); }
+.meter .fill { position: absolute; left: 0; top: 10px; bottom: 10px; border-radius: 0 6px 6px 0; background: var(--cool); transition: width 90ms linear; }
+.meter .st { position: absolute; top: 4px; bottom: 4px; width: 3px; border-radius: 2px; background: var(--fg); transition: left 200ms linear; }
+.meter .tgt { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ok); }
+.scale { position: relative; height: 16px; font: 11px var(--mono); color: var(--muted); }
+.scale span { position: absolute; transform: translateX(-50%); }
+.readouts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 640px) { .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ro { display: grid; gap: 2px; padding: 10px 12px; border-radius: 14px; background: var(--glass); border: 1px solid var(--glass-edge); }
+.ro small { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.ro b { font: 600 24px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.ro b em { font: 400 12px var(--body); color: var(--muted); margin-left: 4px; font-style: normal; }
+.ro.state b { font-family: var(--display); font-size: 22px; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .hot { color: var(--hot); }
+.hist { width: 100%; height: 120px; display: block; border-radius: 12px; background: var(--meter-bg); }
+
+/* measure mode */
+.measure { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .measure { grid-template-columns: minmax(0, 1fr); } }
+.card { border-radius: 16px; padding: 14px 16px; background: var(--glass-strong); border: 1px solid var(--glass-edge); display: grid; gap: 12px; min-width: 0; }
+.card h3 { margin: 0; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.hint { margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.45; }
+.btn { padding: 10px 16px; border-radius: 999px; font-weight: 600; background: var(--accent-fill); color: var(--accent-ink); }
+.btn.ghost { background: var(--glass); color: var(--fg); border: 1px solid var(--glass-edge); }
+.btn[disabled] { opacity: .5; cursor: default; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.prog { height: 6px; border-radius: 3px; background: var(--meter-bg); overflow: hidden; }
+.prog i { display: block; height: 100%; width: 0; background: var(--accent-fill); }
+.advice { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent-fill) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent-fill) 45%, transparent); }
+.advice b { font-family: var(--display); font-size: 19px; }
+.advice .from { font: 14px var(--mono); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th { text-align: left; font-weight: 500; color: var(--muted); font-size: 11.5px; letter-spacing: .05em; text-transform: uppercase; padding: 0 0 6px; }
+td { padding: 7px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+td.num { font-family: var(--mono); text-align: right; padding-left: 10px; }
+th.num { text-align: right; }
+.bar { position: relative; height: 8px; border-radius: 4px; background: var(--meter-bg); min-width: 60px; }
+.bar i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: 4px; background: var(--cool); }
+.bar u { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ok); text-decoration: none; }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.pill.ok { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.pill.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); }
+.pill.hot { background: color-mix(in srgb, var(--hot) 16%, transparent); }
+.toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); padding: 10px 16px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: 0 8px 28px rgb(0 0 0 / .18); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .meter .fill, .meter .st { transition: none; } }
+</style>
+
+<div class="page">
+  <span class="mock">Mockup · simulated signal · the Level strip sits under the signal flow in the normal Edit view</span>
+
+  <header class="top glass">
+    <span class="conn"><span class="dot"></span>Helix LT · helixbridge.local</span>
+    <div class="preset"><span class="slot">02A</span><span class="name">Immigrant Song</span></div>
+    
+    <span class="spacer"></span>
+    <button class="rec" id="rec" type="button" aria-pressed="false" title="Record the set: play through your presets on the pedal, then align them all at once"><i></i><span id="recText">Record set</span></button>
+    <button class="btn ghost" type="button">Save</button>
+    <div class="snaps" id="snaps"></div>
+  </header>
+
+  <div class="strip glass" aria-label="Signal flow, compact">
+    <span class="rowlabel">DSP 1 · Path 1A · 1B</span>
+    <div class="row">
+      <div class="tile io"><small>Input</small><span>Multi</span></div>
+      <div class="tile" style="--c:#e08a2a"><small>Dist</small><span>Deranged Master</span></div>
+      <div class="tile" style="--c:#e0322f"><small>Amp</small><span>Brit Plexi Jump</span></div>
+      <div class="tile" style="--c:#e0322f"><small>Cab</small><span>4x12 Greenback</span></div>
+      <div class="tile io"><small>Output</small><span>Path 2A</span></div>
+    </div>
+    <span class="rowlabel">DSP 2 · Path 2A · 2B</span>
+    <div class="row">
+      <div class="tile io"><small>Input</small><span>None</span></div>
+      <div class="tile" style="--c:#f06a1f"><small>Reverb</small><span>Dynamic Room</span></div>
+      <div class="tile" style="--c:#d6c62a"><small>Dyn</small><span>LA Studio Comp</span></div>
+      <div class="tile io out"><small>Output · level</small><span id="outTile">Multi +0.0 dB</span></div>
+    </div>
+  </div>
+
+  <section class="level glass compact" aria-label="Level meter: always on, USB 1/2 from the Helix after the Output block" title="Always on: USB 1/2 from the Helix, after the Output block">
+    <div class="lrow">
+      <div class="ctl"><button class="ib play" id="play" type="button" aria-pressed="false" aria-label="Pause" title="Pause the meter (Space)"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="1.5" width="3.4" height="11" rx="1" fill="currentColor"/><rect x="8.6" y="1.5" width="3.4" height="11" rx="1" fill="currentColor"/></svg><span>Pause</span></button>
+      <button class="ib" id="clear" type="button" aria-label="Clear" title="Clear the history and restart the average"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 4h9M5.5 4V2.5h3V4M4 4l.6 8h4.8L10 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Clear</span></button>
+      <button class="ib fix" id="fixSnap" type="button" aria-label="Match the target in this snapshot" title="Match the target in this snapshot"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="7" r="2" fill="currentColor"/><path d="M7 0.5v2M7 11.5v2M0.5 7h2M11.5 7h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Match</span></button>
+      <button class="ib" id="guideBtn" type="button" aria-expanded="false" aria-controls="guide" aria-label="Suggested targets" title="Suggested targets for clean, rhythm and solo"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7 6.2v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="7" cy="3.9" r="1" fill="currentColor"/></svg><span>Suggested targets</span></button>
+      <label class="target" for="tgt" title="Target loudness, LUFS"><span class="tw">Target</span> <input id="tgt" type="number" step="0.5" value="-18"></label>
+      <label class="target" for="avg" title="Moving-average window"><select id="avg"><option value="30">3s</option><option value="100" selected>10s</option><option value="300">30s</option></select></label></div>
+      <div class="big"><b id="avgVal">–</b><span id="avgState" class="chip"></span></div>
+      <div class="meterwrap">
+        <div class="meter" id="meter"><div class="band" id="band"></div><div class="fill" id="fill"></div><div class="tgt" id="tgtMark"></div><div class="st" id="st"></div></div>
+        <div class="minor"><span>M <b id="roM">–</b></span><span>Pk <b id="roP">–</b></span><span>Out <b id="roOut">+0.0</b> dB</span></div>
+        <div class="scale" id="scale" hidden></div>
+      </div>
+    </div>
+    <div class="guide" id="guide" hidden>
+      <div class="gtext">
+        <b>Suggested targets</b>
+        <span>Set rhythm first: it is the level the band and the front of house set their mix around. A direct feed at line level usually sits near −18 LUFS. Then place the others relative to it.</span>
+      </div>
+      <div class="roles" id="roles"></div>
+      <label class="target" for="ref" title="Your rhythm level">Rhythm at <input id="ref" type="number" step="0.5" value="-18"> LUFS</label>
+    </div>
+    <div class="histwrap">
+      <canvas class="hist" id="hist" aria-label="Moving-average loudness over the last two minutes. Click a point to calibrate to it."></canvas>
+      <span class="cue" id="cue">Click the line where the playing sounded right to calibrate to that moment</span>
+      <div class="cal" id="cal" hidden>
+        <span id="calWhat"></span>
+        <b id="calDo"></b>
+        <button class="btn" id="apply" type="button">All snapshots</button>
+        <button class="btn ghost" id="applySnap" type="button">This snapshot</button>
+        <button class="ib" id="cancel" type="button" aria-label="Cancel" title="Cancel">✕</button>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="scrim" id="scrim" hidden>
+  <div class="sheet glass" role="dialog" aria-modal="true" aria-labelledby="alignTitle">
+    <div class="shead">
+      <div><h2 id="alignTitle">Align the set</h2><p class="hint" id="alignSum"></p></div>
+      <button class="ib" id="alignClose" type="button" aria-label="Close" title="Close">✕</button>
+    </div>
+    <div class="refs">
+      <label class="target" for="refR">Rhythm <input id="refR" type="number" step="0.5" value="-18"> LUFS</label>
+      <label class="target" for="offC">Clean <input id="offC" type="number" step="0.5" value="-1"> LU</label>
+      <label class="target" for="offS">Solo <input id="offS" type="number" step="0.5" value="3"> LU</label>
+      <span class="hint">Roles are guessed from snapshot names. Change any that are wrong.</span>
+    </div>
+    <div class="twrap"><table class="align"><thead><tr><th></th><th>Snapshot</th><th>Role</th><th class="num">Peak</th><th class="num">Target</th><th class="num">Output level</th></tr></thead><tbody id="alignRows"></tbody></table></div>
+    <div class="sfoot">
+      <label class="chk" for="saveAll"><input id="saveAll" type="checkbox" checked> Save each preset on the Helix</label>
+      <span class="spacer"></span>
+      <div class="prog2" id="applyProg" hidden><i id="applyBar"></i><span id="applyText"></span></div>
+      <button class="btn ghost" id="alignCancel" type="button">Cancel</button>
+      <button class="btn" id="alignApply" type="button"></button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<style>
+.now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: center; }
+@media (max-width: 640px) { .now { grid-template-columns: minmax(0, 1fr); } }
+.big { display: grid; gap: 2px; min-width: 170px; }
+.big small { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.big b { font: 600 44px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.big b em { font: 400 14px var(--body); color: var(--muted); font-style: normal; margin-left: 6px; }
+.big .state { font-family: var(--display); font-size: 18px; font-weight: 600; }
+.meterwrap { display: grid; gap: 4px; min-width: 0; }
+.minor { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--muted); }
+.minor b { font-family: var(--mono); color: var(--fg); font-weight: 500; }
+.histwrap { position: relative; }
+.hist { height: 150px; cursor: crosshair; }
+.cue { position: absolute; right: 12px; top: 10px; font-size: 12px; color: var(--muted); pointer-events: none; }
+.cal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent-fill) 14%, transparent); border: 1px solid color-mix(in srgb, var(--accent-fill) 45%, transparent); }
+.cal #calWhat { font-size: 13.5px; color: var(--muted); }
+.cal b { font-family: var(--display); font-size: 19px; }
+.play { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; }
+.play[aria-pressed="true"] { background: var(--accent-fill); color: var(--accent-ink); border-color: transparent; }
+.level.paused .meter, .level.paused .big b { opacity: .55; }
+.paused-tag { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+
+/* compact Level strip: two rows */
+.level.compact { padding: 10px 14px 12px; gap: 8px; border-radius: 18px; }
+.lrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.lrow h2 { font-size: 17px; margin: 0; cursor: help; }
+.ib { width: 30px; height: 30px; border-radius: 999px; display: inline-grid; place-items: center; background: var(--glass); border: 1px solid var(--glass-edge); }
+.ib span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.ib.play[aria-pressed="true"] { background: var(--accent-fill); color: var(--accent-ink); border-color: transparent; }
+.compact .big { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.compact .big b { font: 600 22px/1 var(--mono); }
+.compact .big b em { font-size: 11px; margin-left: 3px; }
+.compact .big .state { font-size: 14px; white-space: nowrap; }
+.compact .meterwrap { flex: 1 1 220px; display: grid; gap: 3px; min-width: 160px; }
+.compact .meter { height: 14px; border-radius: 7px; }
+.compact .meter .fill { top: 3px; bottom: 3px; }
+.compact .meter .st { top: 1px; bottom: 1px; width: 2px; }
+.compact .minor { gap: 4px 12px; font-size: 11.5px; }
+.compact .target { font-size: 12px; gap: 5px; }
+.compact .target input { width: 58px; padding: 4px 6px; font-size: 13px; border-radius: 8px; }
+.compact .target select { padding: 4px 6px; font-size: 12px; border-radius: 8px; }
+.compact .hist { height: 76px; }
+.compact .cue { top: auto; bottom: 18px; right: 10px; font-size: 11px; }
+.compact .cal { position: absolute; right: 6px; top: 6px; max-width: calc(100% - 12px); flex-wrap: nowrap; padding: 6px 8px 6px 12px; gap: 6px 10px; border-radius: 12px; background: var(--glass-strong); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.compact .cal #calWhat { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.compact .cal b { white-space: nowrap; }
+.compact .hist { height: 112px; }
+.compact .cal b { font-size: 15px; }
+.compact .cal .btn { padding: 6px 12px; font-size: 13px; }
+.level.compact.paused .meter, .level.compact.paused .big b { opacity: .55; }
+
+/* icon buttons: icon centred, no baseline drift */
+.ib { position: relative; display: inline-flex; align-items: center; justify-content: center; padding: 0; line-height: 0; flex: 0 0 auto; }
+.ib svg { display: block; }
+.lrow h2 { line-height: 30px; }
+/* the delta against target: the one thing to read at a glance */
+.chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; font: 700 16px/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap;
+  background: color-mix(in srgb, var(--muted) 16%, transparent); color: var(--muted); }
+.chip.ok { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); }
+.chip.warn { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn); }
+.chip.hot { background: color-mix(in srgb, var(--hot) 20%, transparent); color: var(--hot); }
+.chip svg { display: block; }
+.compact .big { align-items: center; }
+.btn.fix { padding: 5px 11px; font-size: 12.5px; white-space: nowrap; }
+
+/* row 1 never wraps: the bar gives way first, then labels drop out on narrow screens */
+.lrow { flex-wrap: nowrap; gap: 8px; }
+.lrow > * { flex: 0 0 auto; }
+.compact .meterwrap { flex: 1 1 0; min-width: 36px; }
+.compact .minor { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.compact .big { gap: 6px; }
+.compact .target select { width: auto; }
+.ib.fix:not([disabled]) { background: var(--accent-fill); color: var(--accent-ink); border-color: transparent; }
+.ib[disabled] { opacity: .4; cursor: default; }
+.ib[aria-expanded="true"] { background: var(--panel); }
+@media (max-width: 760px) { .tw, .compact .big b em { display: none; } .compact .minor span:nth-child(2) { display: none; } }
+@media (max-width: 520px) { .lrow h2 { display: none; } .compact .big b { font-size: 18px; } .chip { font-size: 13px; padding: 4px 7px; } .ib { width: 28px; height: 28px; } .compact .target input { width: 50px; } .lrow { gap: 6px; } }
+@media (max-width: 520px) { #avgVal, .chip .u, .compact .cue { display: none; } .compact .target select { -webkit-appearance: none; appearance: none; width: 40px; padding: 4px 4px; text-align: center; } }
+@media (max-width: 400px) { .compact .minor { display: none; } .lrow, .compact .big { gap: 4px; } .ib { width: 26px; height: 26px; } .compact .meterwrap { min-width: 18px; } .compact .target input { width: 44px; padding: 4px; } .level.compact { padding-left: 10px; padding-right: 10px; } }
+/* guidance */
+.guide { display: grid; grid-template-columns: minmax(0, 1.4fr) auto auto; gap: 10px 16px; align-items: center; padding: 10px 12px; border-radius: 14px; background: var(--glass-strong); border: 1px solid var(--glass-edge); }
+@media (max-width: 760px) { .guide { grid-template-columns: minmax(0, 1fr); } }
+.gtext { display: grid; gap: 2px; font-size: 12.5px; color: var(--muted); line-height: 1.4; min-width: 0; }
+.gtext b { color: var(--fg); font-size: 13px; }
+.roles { display: flex; flex-wrap: wrap; gap: 6px; }
+.role { display: grid; gap: 1px; padding: 6px 10px; border-radius: 12px; border: 1px solid var(--glass-edge); background: var(--glass); text-align: left; min-width: 96px; }
+.role b { font-size: 13px; }
+.role span { font: 12px var(--mono); color: var(--muted); }
+.role small { font-size: 11px; color: var(--muted); }
+.role[aria-pressed="true"] { background: var(--panel); outline: 2px solid var(--accent-fill); outline-offset: -1px; }
+
+/* controls grouped on the left; the readouts after them have fixed widths, so nothing moves as values change */
+.ctl { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.compact .big { flex: 0 0 auto; }
+#avgVal { display: inline-block; min-width: 4.6ch; text-align: right; font-variant-numeric: tabular-nums; }
+.chip { min-width: 8.6em; justify-content: center; }
+@media (max-width: 520px) { .chip { min-width: 4.8em; } #avgVal { display: none; } }
+@media (max-width: 360px) { #guideBtn { display: none; } }
+
+/* ---- record the set ---- */
+.rec { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; font-weight: 600; font-size: 14px; background: var(--glass); border: 1px solid var(--glass-edge); }
+.rec i { width: 10px; height: 10px; border-radius: 50%; background: var(--hot); }
+.rec[aria-pressed="true"] { background: var(--hot); color: #fff; border-color: transparent; font-variant-numeric: tabular-nums; }
+.rec[aria-pressed="true"] i { background: #fff; border-radius: 2px; animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .rec[aria-pressed="true"] i { animation: none; } }
+.scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: rgb(0 0 0 / .35); padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
+.sheet { width: min(860px, 100%); max-height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 12px; padding: 16px 18px; border-radius: 22px; background: var(--glass-strong); }
+.shead { display: flex; align-items: start; gap: 12px; justify-content: space-between; }
+.shead h2 { margin: 0; font-family: var(--display); font-size: 22px; }
+.refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.refs .target input { width: 64px; }
+.twrap { overflow: auto; min-height: 0; border-top: 1px solid var(--line); }
+table.align { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.align th { position: sticky; top: 0; background: var(--glass-strong); padding: 8px 6px; }
+table.align td { padding: 6px; border-top: 1px solid var(--line); }
+table.align tr.pre td { padding-top: 12px; border-top: 0; font-family: var(--display); font-weight: 700; font-size: 15px; }
+table.align tr.pre td small { font-family: var(--mono); color: var(--accent); font-weight: 500; margin-right: 6px; font-size: 12px; }
+table.align tr.off td:not(:first-child) { opacity: .45; }
+table.align select { padding: 3px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: 13px var(--body); }
+table.align td.num { white-space: nowrap; }
+.chg { display: inline-flex; gap: 4px; align-items: center; font: 600 13px var(--mono); }
+.chg b { padding: 2px 7px; border-radius: 999px; font-weight: 700; }
+.chg b.up { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.chg b.down { background: color-mix(in srgb, var(--hot) 16%, transparent); color: var(--hot); }
+.chg b.same { color: var(--muted); }
+.sfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.chk { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.prog2 { display: grid; gap: 3px; min-width: 200px; font-size: 12px; color: var(--muted); }
+.prog2 i { display: block; height: 6px; border-radius: 3px; background: var(--accent-fill); width: 0; transition: width .2s; }
+</style>
+
+<script>
+// ---------- simulated state (mockup only) ----------
+const $ = (id) => document.getElementById(id);
+const SNAPS = ["Main", "With Trem", "SNAPSHOT 3", "SNAPSHOT 4", "SNAPSHOT 5", "SNAPSHOT 6", "SNAPSHOT 7", "SNAPSHOT 8"];
+const SNAP_BASE = [-20.4, -21.9, -23.0, -23.0, -23.0, -23.0, -23.0, -23.0]; // simulated loudness of each snapshot at Output +0 dB
+let active = 0, outLevel = 0;
+const snapOut = Array(8).fill(0); // per-snapshot Output level offsets (the Output Level made a per-snapshot value)
+const outFor = (k) => outLevel + snapOut[k];
+const LO = -40, HI = 0, pct = (v) => Math.max(0, Math.min(100, ((v - LO) / (HI - LO)) * 100));
+const target = () => +$("tgt").value || -18;
+const cls = (d) => (Math.abs(d) <= 1 ? "ok" : Math.abs(d) <= 3 ? "warn" : "hot");
+const sgn = (v) => (v > 0 ? "+" : "") + v.toFixed(1);
+const N = 1200; // two minutes of 100 ms readings
+
+$("snaps").innerHTML = SNAPS.map((n, i) => `<button class="snap" data-k="${i}" aria-pressed="${i === active}"><b>${i + 1}</b>${n}</button>`).join("");
+document.querySelectorAll(".snap").forEach((b) => b.onclick = () => { active = +b.dataset.k; marks.push({ i: hist.length, k: active, p: PRESET }); paintSnaps(); });
+function paintSnaps() { document.querySelectorAll(".snap").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.k === active)); }
+$("scale").innerHTML = [-40, -30, -24, -18, -12, -6, 0].map((v) => `<span style="left:${pct(v)}%">${v}</span>`).join("");
+function paintTarget() {
+  const t = target();
+  $("tgtMark").style.left = `calc(${pct(t)}% - 1px)`;
+  $("band").style.left = pct(t - 1) + "%"; $("band").style.width = (pct(t + 1) - pct(t - 1)) + "%";
+}
+$("tgt").addEventListener("input", () => { paintTarget(); if (picked) showCal(); });
+
+// ---------- simulated signal: phrases, pauses, pick attack ----------
+let tSim = 0, mom = -60, peak = -60, raw = [], hist = [], marks = [{ i: 0, k: 1, p: "01D Smells Like Teen", snaps: ["CLEAN", "WET"] }], picked = null;
+const PRESET = "02A Immigrant Song";
+const win = () => +$("avg").value;
+function powAvg(a) { return a.length ? 10 * Math.log10(a.reduce((s, v) => s + 10 ** (v / 10), 0) / a.length) : -70; }
+function sample() {
+  tSim += 0.1;
+  const playing = Math.sin(tSim * 0.21) > -0.75; // a short pause now and then
+  const phrase = Math.sin(tSim * 0.9) * 2.2 + Math.sin(tSim * 2.7) * 1.1 + (Math.random() - 0.5) * 2.4;
+  mom = playing ? SNAP_BASE[active] + outFor(active) + phrase : -62 + Math.random() * 3;
+  raw.push(mom); if (raw.length > 300) raw.shift();
+  // the average ignores silence (gated, as in BS.1770), so pauses don't drag it down
+  const gated = raw.slice(-win()).filter((v) => v > -50);
+  hist.push(gated.length ? powAvg(gated) : null); if (hist.length > N) { hist.shift(); marks.forEach((m) => m.i--); if (picked) picked.i--; }
+  marks = marks.filter((m, j) => m.i >= 0 || (marks[j + 1] && marks[j + 1].i > 0));
+  peak = playing ? Math.min(0, mom + 9 + Math.random() * 3) : -60;
+}
+function paint() {
+  const a = hist[hist.length - 1], t = target();
+  $("fill").style.width = pct(mom) + "%";
+  $("st").style.left = `calc(${pct(a ?? LO)}% - 1.5px)`;
+  $("avgVal").innerHTML = a == null ? "–<em>LUFS</em>" : `${a.toFixed(1)}<em>LUFS</em>`;
+  const d = a == null ? 0 : a - t;
+  const UP = '<svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M5.5 1.5 L10 8.5 H1 Z" fill="currentColor"/></svg>';
+  const DOWN = '<svg width="11" height="11" viewBox="0 0 11 11" aria-hidden="true"><path d="M5.5 9.5 L10 2.5 H1 Z" fill="currentColor"/></svg>';
+  $("avgState").className = "chip " + (a == null ? "" : cls(d));
+  $("avgState").innerHTML = a == null ? "Waiting for playing" : Math.abs(d) <= 1 ? `On target<span class="u"> ${sgn(d)} LU</span>` : `${d < 0 ? DOWN : UP}${sgn(d)}<span class="u"> LU</span>`;
+  $("avgState").title = a == null ? "" : `Average ${a.toFixed(1)} LUFS: ` + (d < 0 ? `${Math.abs(d).toFixed(1)} LU under the target` : `${d.toFixed(1)} LU over the target`);
+  const fix = $("fixSnap");
+  fix.disabled = a == null || Math.abs(d) < 0.5; // stays in place so the row never shifts
+  fix.title = fix.disabled ? "On target in this snapshot" : `Match the target in snapshot ${active + 1} (${sgn(-d)} dB on its Output level)`;
+  fix.onclick = () => { snapOut[active] = Math.max(-60 - outLevel, Math.min(20 - outLevel, snapOut[active] - d)); toast(`Snapshot ${active + 1} Output level ${sgn(outFor(active))} dB. Save to keep it.`); };
+  $("roM").textContent = mom > -50 ? mom.toFixed(1) : "–";
+  $("roP").innerHTML = peak > -50 ? `<span class="${peak > -1 ? "hot" : ""}">${peak.toFixed(1)}</span>` : "–";
+  $("roOut").textContent = sgn(outFor(active)) + (snapOut[active] ? " (this snapshot)" : "");
+  drawHist();
+}
+
+// ---------- the history: click a point to calibrate to it ----------
+const cv = $("hist");
+function geom() { const r = cv.getBoundingClientRect(); return { W: r.width, H: r.height, x: (i) => r.width - (hist.length - 1 - i) * (r.width / N) }; }
+// the scale follows the target: 12 LU below it to 6 above
+const yOf = (H, v) => { const lo = target() - 12, hi = target() + 6; return H - 18 - ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (H - 50); };
+function drawHist() {
+  const r = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const { W, H, x } = geom(), cs = getComputedStyle(document.documentElement), col = (n) => cs.getPropertyValue(n).trim(), t = target();
+  g.fillStyle = col("--ok") + "26"; g.fillRect(0, yOf(H, t + 1), W, yOf(H, t - 1) - yOf(H, t + 1));
+  g.strokeStyle = col("--ok"); g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, yOf(H, t)); g.lineTo(W, yOf(H, t)); g.stroke(); g.setLineDash([]);
+  g.font = "11px ui-monospace, Menlo, monospace"; g.fillStyle = col("--muted");
+  g.fillText(`${t} LUFS`, 8, yOf(H, t) - 6);
+  // snapshot changes
+  // what was playing: a line where the preset or snapshot changed, labelled with the preset (when it changed) and the snapshot
+  const fit = (t, w) => { if (g.measureText(t).width <= w) return t; while (t.length > 1 && g.measureText(t + "…").width > w) t = t.slice(0, -1); return t.length > 1 ? t + "…" : ""; };
+  marks.forEach((m, j) => {
+    const mx = Math.max(0, x(m.i)), next = marks[j + 1] ? x(marks[j + 1].i) : W, room = next - mx - 8;
+    const presetChanged = j === 0 || marks[j - 1].p !== m.p;
+    g.strokeStyle = col(presetChanged ? "--muted" : "--line"); g.lineWidth = 1; g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx, H - 16); g.stroke();
+    const names = m.snaps || SNAPS;
+    g.font = "600 11px -apple-system, system-ui, sans-serif"; g.fillStyle = col("--fg");
+    if (presetChanged) g.fillText(fit(m.p, room), mx + 4, 12);
+    g.font = "11px -apple-system, system-ui, sans-serif"; g.fillStyle = col("--muted");
+    g.fillText(fit(`${m.k + 1} ${names[m.k]}`, room), mx + 4, presetChanged ? 25 : 12);
+  });
+  // time scale: every 30 s, back from now
+  g.font = "10.5px ui-monospace, Menlo, monospace"; g.fillStyle = col("--muted"); g.strokeStyle = col("--line");
+  for (let sec = 0; sec <= N / 10; sec += 30) {
+    const tx = W - sec * 10 * (W / N);
+    g.beginPath(); g.moveTo(tx, H - 16); g.lineTo(tx, H - 12); g.stroke();
+    const label = sec === 0 ? "now" : `−${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    g.textAlign = sec === 0 ? "right" : sec === N / 10 ? "left" : "center";
+    g.fillText(label, sec === 0 ? tx - 2 : sec === N / 10 ? tx + 2 : tx, H - 2);
+  }
+  g.textAlign = "left";
+  // the average line
+  g.lineWidth = 2; g.strokeStyle = col("--cool"); g.beginPath(); let pen = false;
+  hist.forEach((v, i) => { if (v == null) { pen = false; return; } const px = x(i), py = yOf(H, v); pen ? g.lineTo(px, py) : g.moveTo(px, py); pen = true; });
+  g.stroke();
+  if (picked && picked.i >= 0) {
+    const px = x(picked.i), py = yOf(H, picked.v);
+    g.fillStyle = col("--accent-fill"); g.beginPath(); g.arc(px, py, 6, 0, 7); g.fill();
+    g.strokeStyle = col("--accent-fill"); g.beginPath(); g.moveTo(px, py); g.lineTo(px, yOf(H, t)); g.stroke();
+  }
+}
+cv.addEventListener("click", (e) => {
+  const r = cv.getBoundingClientRect(), { W } = geom();
+  let i = Math.round(hist.length - 1 - (W - (e.clientX - r.left)) / (W / N));
+  // snap to the nearest moment that has a reading
+  for (let k = 0; k < 40 && (hist[i] == null); k++) i += hist[i - 1] != null ? -1 : 1;
+  if (hist[i] == null) return;
+  const mk = [...marks].reverse().find((m) => m.i <= i), snap = mk ? mk.k : active;
+  picked = { i, v: hist[i], out: outFor(snap), snap, p: mk ? mk.p : PRESET, names: (mk && mk.snaps) || SNAPS };
+  showCal();
+});
+function showCal() {
+  const t = target(), d = t - picked.v, next = Math.max(-60, Math.min(20, picked.out + d));
+  $("cal").hidden = false; $("cue").hidden = true;
+  $("calWhat").textContent = `${picked.p.split(" ")[0]} · ${picked.snap + 1} ${picked.names[picked.snap]} · ${picked.v.toFixed(1)} LUFS`;
+  const other = picked.p !== PRESET; // a moment from another preset: only advise, the loaded preset is not the one to change
+  $("calDo").textContent = Math.abs(d) < 0.3 ? "Already on target" : other ? `${sgn(d)} dB · load ${picked.p.split(" ")[0]} to adjust` : `Out ${sgn(picked.out)} → ${sgn(next)} dB`;
+  $("apply").hidden = $("applySnap").hidden = Math.abs(d) < 0.3 || other;
+  $("applySnap").textContent = `Snapshot ${picked.snap + 1}`;
+  // all snapshots: move the preset-wide Output level; one snapshot: only its own offset
+  $("apply").onclick = () => { outLevel += d; closeCal(); toast(`Output level ${sgn(outLevel)} dB in every snapshot. Save to keep it.`); };
+  $("applySnap").onclick = () => { const k = picked.snap; snapOut[k] += d; closeCal(); toast(`Snapshot ${k + 1} Output level ${sgn(outFor(k))} dB. Save to keep it.`); };
+}
+function closeCal() { picked = null; $("cal").hidden = true; $("cue").hidden = false; }
+$("cancel").onclick = closeCal;
+
+function toast(t) { const el = $("toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (el.hidden = true), 2600); }
+paintTarget(); paintSnaps();
+// a sample history: 01D for a while, then 02A snapshot 1, then snapshot 2
+for (let i = 0; i < 900; i++) { if (i === 300) { active = 0; marks.push({ i: hist.length, k: 0, p: PRESET }); } if (i === 650) { active = 1; marks.push({ i: hist.length, k: 1, p: PRESET }); } sample(); }
+paintSnaps();
+
+// ---------- suggested targets by role ----------
+const ROLES = [
+  { id: "clean", name: "Clean", off: -1, why: "0 to 1 LU under rhythm: cleans read louder than they meter" },
+  { id: "rhythm", name: "Rhythm", off: 0, why: "the reference" },
+  { id: "solo", name: "Solo", off: 3, why: "2 to 3 LU over rhythm to cut through" },
+];
+const ref = () => +$("ref").value || -18;
+function paintRoles() {
+  $("roles").innerHTML = ROLES.map((r) => { const v = ref() + r.off; return `<button class="role" type="button" data-off="${r.off}" aria-pressed="${Math.abs(target() - v) < 0.01}" title="${r.why}"><b>${r.name}</b><span>${v.toFixed(1)} LUFS</span><small>${r.off === 0 ? "reference" : (r.off > 0 ? "+" : "") + r.off + " LU"}</small></button>`; }).join("");
+  document.querySelectorAll(".role").forEach((b) => b.onclick = () => { $("tgt").value = (ref() + +b.dataset.off).toFixed(1); $("tgt").dispatchEvent(new Event("input")); paintRoles(); });
+}
+$("ref").addEventListener("input", paintRoles);
+$("tgt").addEventListener("input", paintRoles);
+$("guideBtn").onclick = () => { const open = $("guide").hidden; $("guide").hidden = !open; $("guideBtn").setAttribute("aria-expanded", open); paintRoles(); };
+
+// ---------- record the set (mockup: a simulated walk through a setlist on the pedal, at 10x speed) ----------
+const SET = [
+  { slot: "01A", name: "Gig", snaps: ["Clean", "Rhythm", "Lead"], base: [-21.5, -17.2, -15.9] },
+  { slot: "01B", name: "Come Out and Pla", snaps: ["Verse", "Chorus", "Solo"], base: [-19.8, -18.4, -17.6] },
+  { slot: "01C", name: "Paranoid 2", snaps: ["Rhythm", "Solo"], base: [-16.1, -15.8] },
+  { slot: "01D", name: "Smells Like Teen", snaps: ["CLEAN", "WET", "DRIVE", "LEAD"], base: [-22.0, -21.3, -16.5, -15.1] },
+  { slot: "02A", name: "Immigrant Song", snaps: ["Main", "With Trem"], base: [-20.4, -21.9] },
+];
+const guessRole = (n) => (/solo|lead/i.test(n) ? "solo" : /clean|wet|verse|ambient|acoustic/i.test(n) ? "clean" : "rhythm");
+let rec = null; // { t0, log: Map key -> {p, k, peak, n}, walk: [[p,k]...], step, tick }
+$("rec").onclick = () => (rec ? stopRec() : startRec());
+document.addEventListener("keydown", (e) => { if (e.key.toLowerCase() === "r" && !/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName) && $("scrim").hidden) (rec ? stopRec() : startRec()); });
+function startRec() {
+  const walk = []; SET.forEach((p, pi) => p.snaps.forEach((_, k) => walk.push([pi, k])));
+  rec = { t0: Date.now(), log: new Map(), walk, step: 0, stBuf: [] };
+  $("rec").setAttribute("aria-pressed", "true");
+  rec.timer = setInterval(recTick, 100);
+  toast("Recording. Play through the set on the pedal; the bridge follows each preset and snapshot.");
+}
+function recTick() {
+  const elapsed = (Date.now() - rec.t0) / 1000, at = Math.floor(elapsed / 2.4); // each snapshot ~24 s of playing, shown 10x faster
+  if (at >= rec.walk.length) { stopRec(); return; }
+  if (at !== rec.step) { rec.step = at; rec.stBuf = []; }
+  const [pi, k] = rec.walk[at], p = SET[pi];
+  // what the bridge measures: short-term loudness (3 s), only while playing
+  const m = p.base[k] + Math.sin(elapsed * 9) * 1.6 + (Math.random() - 0.5) * 2.2;
+  rec.stBuf.push(m); if (rec.stBuf.length > 30) rec.stBuf.shift();
+  const st = 10 * Math.log10(rec.stBuf.reduce((a, v) => a + 10 ** (v / 10), 0) / rec.stBuf.length);
+  const key = pi + ":" + k, e = rec.log.get(key) || { pi, k, peak: -99, n: 0 };
+  if (rec.stBuf.length >= 10) { e.peak = Math.max(e.peak, st); e.n++; }
+  rec.log.set(key, e);
+  // the editor follows the pedal
+  document.querySelector(".preset .slot").textContent = p.slot;
+  document.querySelector(".preset .name").textContent = p.name;
+  $("snaps").innerHTML = p.snaps.map((n, i) => `<button class="snap" aria-pressed="${i === k}"><b>${i + 1}</b>${n}</button>`).join("");
+  const sec = Math.floor(elapsed * 10), mm = Math.floor(sec / 60), ss = String(sec % 60).padStart(2, "0");
+  $("recText").textContent = `Stop · ${mm}:${ss} · ${[...rec.log.values()].filter((x) => x.n).length} snapshots`;
+}
+function stopRec() {
+  clearInterval(rec.timer); const r = rec; rec = null;
+  $("rec").setAttribute("aria-pressed", "false"); $("recText").textContent = "Record set";
+  const rows = [...r.log.values()].filter((x) => x.n > 0);
+  if (!rows.length) { toast("Nothing recorded"); return; }
+  openAlign(rows, (Date.now() - r.t0) * 10);
+}
+let alignRows = [];
+function openAlign(rows, ms) {
+  alignRows = rows.map((x) => ({ ...x, role: guessRole(SET[x.pi].snaps[x.k]), on: true, out: 0 }));
+  const presets = new Set(rows.map((x) => x.pi)).size, sec = Math.round(ms / 1000);
+  $("alignSum").textContent = `Halloween 26 v1 · ${presets} preset${presets === 1 ? "" : "s"} · ${rows.length} snapshot${rows.length === 1 ? "" : "s"} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} recorded · peak short-term loudness per snapshot`;
+  $("applyProg").hidden = true; $("alignApply").disabled = false;
+  paintAlign(); $("scrim").hidden = false;
+}
+const roleTarget = (role) => +$("refR").value + (role === "clean" ? +$("offC").value : role === "solo" ? +$("offS").value : 0);
+function paintAlign() {
+  let html = "", last = -1;
+  for (const [j, r] of alignRows.entries()) {
+    const p = SET[r.pi];
+    if (r.pi !== last) { html += `<tr class="pre"><td colspan="6"><small>${p.slot}</small>${p.name}</td></tr>`; last = r.pi; }
+    const skip = r.role === "skip" || !r.on, t = roleTarget(r.role), d = t - r.peak;
+    const chg = skip ? `<span class="hint">unchanged</span>` : `<span class="chg">${sgn(r.out)} → ${sgn(r.out + d)} <b class="${Math.abs(d) < 0.3 ? "same" : d > 0 ? "up" : "down"}">${Math.abs(d) < 0.3 ? "±0" : sgn(d)}</b></span>`;
+    html += `<tr class="${skip ? "off" : ""}"><td><input type="checkbox" data-j="${j}" class="inc" ${r.on ? "checked" : ""} aria-label="Include ${p.snaps[r.k]}"></td>
+      <td>${r.k + 1} · ${p.snaps[r.k]}</td>
+      <td><select data-j="${j}" class="role" aria-label="Role of ${p.snaps[r.k]}">${["clean", "rhythm", "solo", "skip"].map((o) => `<option value="${o}" ${o === r.role ? "selected" : ""}>${o[0].toUpperCase() + o.slice(1)}</option>`).join("")}</select></td>
+      <td class="num">${r.peak.toFixed(1)}</td><td class="num">${skip ? "–" : t.toFixed(1)}</td><td class="num">${chg}</td></tr>`;
+  }
+  $("alignRows").innerHTML = html;
+  document.querySelectorAll(".inc").forEach((c) => c.onchange = () => { alignRows[+c.dataset.j].on = c.checked; paintAlign(); });
+  document.querySelectorAll(".role").forEach((c) => c.onchange = () => { alignRows[+c.dataset.j].role = c.value; paintAlign(); });
+  const live = alignRows.filter((r) => r.on && r.role !== "skip"), np = new Set(live.map((r) => r.pi)).size;
+  $("alignApply").textContent = `Apply to ${live.length} snapshot${live.length === 1 ? "" : "s"} in ${np} preset${np === 1 ? "" : "s"}`;
+  $("alignApply").disabled = !live.length;
+}
+["refR", "offC", "offS"].forEach((id) => $(id).addEventListener("input", paintAlign));
+$("alignClose").onclick = $("alignCancel").onclick = () => { $("scrim").hidden = true; };
+$("alignApply").onclick = () => {
+  const live = alignRows.filter((r) => r.on && r.role !== "skip"), presets = [...new Set(live.map((r) => r.pi))];
+  $("alignApply").disabled = true; $("applyProg").hidden = false;
+  let i = 0;
+  const step = () => {
+    if (i >= presets.length) {
+      $("scrim").hidden = true;
+      toast(`Output levels set for ${live.length} snapshots in ${presets.length} presets${$("saveAll").checked ? " and saved" : ""}.`);
+      return;
+    }
+    const p = SET[presets[i]];
+    $("applyText").textContent = `${$("saveAll").checked ? "Adjusting and saving" : "Adjusting"} ${p.slot} ${p.name} (${i + 1} of ${presets.length})`;
+    $("applyBar").style.width = ((i + 1) / presets.length) * 100 + "%";
+    i++; setTimeout(step, 700);
+  };
+  step();
+};
+// ---------- play / pause: pausing freezes the meter and the history so a point can be picked at leisure ----------
+let paused = false;
+const PAUSE_ICON = $("play").querySelector("svg").outerHTML;
+const PLAY_ICON = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1.8 L12 7 L3 12.2 Z" fill="currentColor"/></svg>';
+function setPaused(p) {
+  paused = p;
+  $("play").setAttribute("aria-pressed", p);
+  $("play").innerHTML = (p ? PLAY_ICON : PAUSE_ICON) + `<span>${p ? "Resume" : "Pause"}</span>`;
+  $("play").title = p ? "Resume the meter (Space)" : "Pause the meter (Space)";
+  $("play").setAttribute("aria-label", p ? "Resume" : "Pause");
+  document.querySelector(".level").classList.toggle("paused", p);
+  $("cue").textContent = p ? "Paused · click the line to calibrate to that moment" : "Click the line where the playing sounded right to calibrate to that moment";
+  if (p) $("avgState").textContent = "Paused";
+}
+$("play").onclick = () => setPaused(!paused);
+// Clear: empty the history and the average, keep running (or stay paused) from the current snapshot
+$("clear").onclick = () => {
+  raw = []; hist = []; marks = [{ i: 0, k: active, p: PRESET }]; closeCal(); peak = -60; mom = -60;
+  paint(); if (paused) $("avgState").textContent = "Paused";
+  toast("Level history cleared");
+};
+document.addEventListener("keydown", (e) => { if (e.code === "Space" && !/INPUT|SELECT|BUTTON/.test(document.activeElement.tagName)) { e.preventDefault(); setPaused(!paused); } });
+setInterval(() => { if (paused) return; sample(); paint(); }, 100);
+paint();
+</script>

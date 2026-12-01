@@ -199,18 +199,46 @@ export class HelixSession {
    */
   selectSnapshot(i) {
     return this.run(async () => {
+      // The Helix applies a parameter edit a moment after acknowledging it; a switch that arrives first carries
+      // the edit into the next snapshot. A preset read waits until earlier edits have landed.
+      await this._request(CH.data, Op.readPreset, null);
       await this._deferred(CH.data, Op.selectSnapshot, m(K.snapshot, i));
-      for (const end = Date.now() + 1500; Date.now() < end;) {
-        const tone = decodeAll((await this._request(CH.data, Op.readPreset, null)).bytes)[2];
-        if (at(tone, 10, 6) === i) return;
-        await sleep(100);
+      // Done when the Helix reports the snapshot active and two reads in a row agree: it can name the new
+      // snapshot before it has finished loading that snapshot's values, and an edit sent in between is lost.
+      // At high speed two reads take ~30 ms, too quick to see that: the document has to hold still for 150 ms.
+      let prev = null, since = 0;
+      for (const end = Date.now() + 2000; Date.now() < end;) {
+        const bytes = (await this._request(CH.data, Op.readPreset, null)).bytes;
+        if (at(decodeAll(bytes)[2], 10, 6) !== i) { prev = null; await sleep(100); continue; }
+        const same = prev && prev.length === bytes.length && prev.every((b, k) => b === bytes[k]);
+        if (!same) { prev = bytes; since = Date.now(); }
+        else if (Date.now() - since >= 150) return;
+        await sleep(50);
       }
     });
   }
   /** Put a parameter under the Snapshots controller (per-snapshot values), or take it off. */
   setSnapshotControlled(block, param, on) {
-    return this.run(() => this._request(CH.data, Op.assign, m(K.block, block, K.path, 0, K.paramIndex, param, K.commit, true,
-      K.assignFlags, on ? SNAPSHOT_SOURCE : 0, K.assignKind, on ? 4 : 0, K.assignExtra, false)));
+    return this.run(async () => {
+      const r = await this._request(CH.data, Op.assign, m(K.block, block, K.path, 0, K.paramIndex, param, K.commit, true,
+        K.assignFlags, on ? SNAPSHOT_SOURCE : 0, K.assignKind, on ? 4 : 0, K.assignExtra, false));
+      // The Helix finishes the assignment after answering: a snapshot switch sent before it shows up in the
+      // preset loses the next per-snapshot edit (seen every time over the P4's high-speed USB). Wait for it.
+      for (const end = Date.now() + 1500; Date.now() < end;) {
+        const tone = decodeAll((await this._request(CH.data, Op.readPreset, null)).bytes)[2];
+        const entries = at(tone, 4, SNAPSHOT_SOURCE);
+        const entry = Array.isArray(entries) ? entries.find((e) => at(e, 1, 1) === 4 && at(e, 1, 5) === block && at(e, 1, 6, 29) === param) : undefined;
+        if (!on && !entry) break;
+        if (on && entry) {
+          // ...and every snapshot holds a value for it: the tables fill in after the controller entry appears,
+          // and an edit made before they do is overwritten by the old value.
+          const place = at(entry, 0), snaps = at(tone, 10, 10);
+          if (Array.isArray(snaps) && snaps.every((sn) => (at(sn, 2) ?? []).some((v) => Array.isArray(v) && v[1] === place))) break;
+        }
+        await sleep(100);
+      }
+      return r;
+    });
   }
   /** Flash: saves the edit buffer into a slot. */
   save(setlist, slot, name) {

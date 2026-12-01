@@ -1,0 +1,46 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define BRIDGE_PORT 7349
+#define OUT_MAX 2048    // largest single transfer (a host frame is at most 64 bytes at full speed)
+#define BURST_MAX 4096  // largest burst of host frames in one client message
+
+void wifi_start(void);
+const char *wifi_state(void);   // "joining", "home" or "own"
+const char *wifi_ip(void);
+
+// Who holds the Helix: one client at a time, either hxcli/hxrelay-style TCP or the web editor.
+enum { OWNER_NONE = 0, OWNER_TCP = 1, OWNER_WS = 2 };
+bool bridge_begin(int owner);               // claim the Helix for a client; false if busy or absent
+void bridge_end(int owner);                 // release it (no-op if that owner does not hold it)
+int  bridge_owner(void);
+
+// Status LED (led.c): the Saola's RGB LED on GPIO18.
+enum { NET_JOINING = 0, NET_HOME = 1, NET_OWN_AP = 2 };
+void led_start(void);
+void led_net(int state);
+void led_helix(bool present);
+void led_client(bool connected);
+void led_activity(void);      // a USB transfer went by
+void led_error(void);         // something failed; flashes red for a few seconds
+
+// Web side (web.c)
+void web_start(void);
+void web_log_start(void);  // capture the log for /log
+void web_send(const uint8_t *data, size_t len); // one IN transfer to the WebSocket client
+void web_kick(void);
+
+// USB side (usb_link.c)
+typedef void (*usb_rx_fn)(const uint8_t *data, size_t len); // one IN transfer
+void usb_link_start(void);
+bool usb_link_ready(void);                  // Helix enumerated
+bool usb_link_power_cycle(void);            // port power off/on; false if a client holds the Helix
+bool usb_session_open(usb_rx_fn on_rx);     // claim + clear halts + start reading
+int  usb_session_write(const uint8_t *data, size_t len, uint32_t timeout_ms); // 0 ok, -1 failed
+int  usb_session_write_burst(const uint8_t *buf, size_t len); // several frames, paced by the Helix's acks
+void usb_session_close(void);               // stop reading + release
+uint8_t *usb_out_buffer(void);              // OUT_MAX bytes, filled before usb_session_write
+extern volatile bool usb_session_failed;    // set from USB context when the device went away
+void bridge_kick(void);                     // main.c: drop the TCP client (called from USB context)

@@ -1,0 +1,6 @@
+dependencies:
+  espressif/mdns: "^1.8.0"
+  espressif/led_strip: "^3.0.0"
+  # Wi-Fi lives on the board's ESP32-C6, reached over SDIO; these give the usual esp_wifi API on the P4.
+  espressif/esp_wifi_remote: "*"
+  espressif/esp_hosted: "*"
