@@ -532,13 +532,20 @@ static bool clear_halt(uint8_t ep)
     return s_ctrl->status == USB_TRANSFER_STATUS_COMPLETED;
 }
 
+static esp_err_t release_iface0(void);
+
 bool usb_session_open(usb_rx_fn on_rx)
 {
     if (!s_dev) return false;
     usb_session_failed = false;
     // Claim, release, claim again: fresh pipes on both sides (TonePush found the
     // device otherwise keeps sequence state from the last session).
-    if (usb_host_interface_claim(s_client, s_dev, 0, 0) != ESP_OK) { ESP_LOGE(TAG, "claim failed"); return false; }
+    if (usb_host_interface_claim(s_client, s_dev, 0, 0) != ESP_OK) {
+        // An earlier session that failed to release still holds the endpoints: free them and try once more.
+        ESP_LOGW(TAG, "claim failed; releasing a stale claim of interface 0");
+        release_iface0();
+        if (usb_host_interface_claim(s_client, s_dev, 0, 0) != ESP_OK) { ESP_LOGE(TAG, "claim failed"); return false; }
+    }
     esp_err_t rr = usb_host_interface_release(s_client, s_dev, 0);
     if (rr != ESP_OK) ESP_LOGE(TAG, "release (between claims) failed: %s", esp_err_to_name(rr));
     if (usb_host_interface_claim(s_client, s_dev, 0, 0) != ESP_OK) { ESP_LOGE(TAG, "re-claim failed"); return false; }
@@ -613,6 +620,24 @@ int usb_session_write_burst(const uint8_t *buf, size_t n)
     return pos == n ? 0 : -1;
 }
 
+// Stops both editor endpoints and releases interface 0. Release fails while a transfer is pending on
+// either endpoint, and a failed release leaves the interface claimed for good (every later claim fails
+// with "EP already allocated"), so halt, flush and retry until it goes.
+static esp_err_t release_iface0(void)
+{
+    esp_err_t r = ESP_FAIL;
+    for (int i = 0; i < 4 && r != ESP_OK; i++) {
+        if (i) vTaskDelay(pdMS_TO_TICKS(50));
+        usb_host_endpoint_halt(s_dev, EP_IN); usb_host_endpoint_flush(s_dev, EP_IN);
+        usb_host_endpoint_halt(s_dev, EP_OUT); usb_host_endpoint_flush(s_dev, EP_OUT);
+        if (i == 0) xSemaphoreTake(s_in_stopped, pdMS_TO_TICKS(1000));
+        usb_host_endpoint_clear(s_dev, EP_IN); usb_host_endpoint_clear(s_dev, EP_OUT);
+        r = usb_host_interface_release(s_client, s_dev, 0);
+        if (r != ESP_OK) ESP_LOGW(TAG, "release attempt %d failed: %s", i + 1, esp_err_to_name(r));
+    }
+    return r;
+}
+
 void usb_session_close(void)
 {
     if (s_on_rx == NULL) return;
@@ -620,17 +645,11 @@ void usb_session_close(void)
         int n = close_left_open();
         if (n) { ESP_LOGW(TAG, "client left %d channel(s) open; closed them for it", n); vTaskDelay(pdMS_TO_TICKS(300)); }
     }
+    // The IN callback runs in the client task: one that saw s_reading still true may be resubmitting right
+    // now. Give it time to finish, so the halt and flush below catch that transfer too.
     s_reading = false;
-    if (s_dev && !usb_session_failed) {
-        usb_host_endpoint_halt(s_dev, EP_IN);
-        usb_host_endpoint_flush(s_dev, EP_IN);
-    }
-    xSemaphoreTake(s_in_stopped, pdMS_TO_TICKS(1000));
-    if (s_dev) {
-        usb_host_endpoint_clear(s_dev, EP_IN);
-        esp_err_t r = usb_host_interface_release(s_client, s_dev, 0);
-        if (r != ESP_OK) ESP_LOGE(TAG, "release failed: %s", esp_err_to_name(r));
-    }
+    vTaskDelay(pdMS_TO_TICKS(20));
+    if (s_dev && release_iface0() != ESP_OK) ESP_LOGE(TAG, "release failed");
     s_on_rx = NULL;
     ESP_LOGI(TAG, "interface 0 released");
 }

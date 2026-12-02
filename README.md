@@ -14,6 +14,13 @@ No app to install, no cable to the computer.
 - **Snapshots:** bypass state and parameter values per snapshot, snapshot names.
 - **Preset management:** rename, copy, paste, move and delete presets and snapshots.
 - **HX Edit compatible files:** import and export `.hlx` presets and `.hls` setlists.
+- **Level** (ESP32-P4 bridge only): the loudness of USB 1/2 after the Output block against
+  a target, as a moving average over 3, 5 or 10 s that starts afresh on each snapshot or preset
+  change. Click a moment on the chart to set the Output level so that moment hits the target,
+  in every snapshot or just one. **Record preset** logs the highest average of each snapshot
+  while you play through them on the pedal (leaving out the second before each switch); the
+  recording's chart then opens with a point per snapshot that you can move, and one click sets
+  the Output level of each snapshot to its clean, rhythm or solo target.
 - **Undo / redo**, light and dark themes, works on touch screens.
 - **Offline by design:** the editor is served from the ESP32 itself and loads
   nothing from the internet.
@@ -95,6 +102,7 @@ Helix through the bridge:
 cd web && npm install
 npm run test:ui       # editor UI
 npm run test:device   # needs a connected Helix LT
+node test/level.mjs   # Level strip and aligning a recording; needs the ESP32-P4 bridge
 ```
 
 ## Repository layout
@@ -102,6 +110,7 @@ npm run test:device   # needs a connected Helix LT
 | Path | What it is |
 |---|---|
 | `bridge/esp32s2/` | ESP-IDF firmware: USB host, Wi-Fi, web server, status LED |
+| `bridge/esp32p4/` | The same bridge on an ESP32-P4: high-speed USB, Wi-Fi through its ESP32-C6, USB audio loudness meter |
 | `web/` | Browser editor (`src/`), tests (`test/`), build tools |
 | `housing/` | Printable case (OpenSCAD + STL) |
 | `HelixKit/`, `HXEditUI/`, `App/` | The earlier native iPad app (Swift), no longer developed |

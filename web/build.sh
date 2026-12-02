@@ -8,4 +8,5 @@ for f in src/*; do
   n=$(basename "$f")
   gzip -9 -n -c "$f" > "dist/$n.gz"
 done
+date +%s > dist/build.txt   # the page reloads itself when this changes (app.js checkBuild)
 du -ch dist/* | tail -1

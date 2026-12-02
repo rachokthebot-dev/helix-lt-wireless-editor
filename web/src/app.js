@@ -3,6 +3,7 @@ import { HelixSession, WSPipe, slotLabel, Poisoned, HelixError, PRESETS } from "
 import { parsePreset, renameSnapshotBlob, copySnapshotBlob, KIND } from "./preset.js";
 import { toHlx, presetData, emptyPresetData, toHls, fromHls, planHlx, applyHlx } from "./hlx.js";
 import { loadCatalog, describe, format, options, toNorm, fromNorm } from "./catalog.js";
+import { initLevel } from "./level.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -24,7 +25,20 @@ function overlay(title, text, { spin = true, retry = false } = {}) {
   $("ovTitle").textContent = title; $("ovText").textContent = text;
   $("ovSpin").hidden = !spin; $("ovActions").hidden = !retry;
 }
-$("ovRetry").onclick = () => connect();
+// A fresh page, not just a new session: after a bridge update the old code would keep running.
+$("ovRetry").onclick = () => location.reload();
+/** Reloads the page when the bridge now serves a different build of it (web/build.sh stamps build.txt). */
+let built = null;
+async function checkBuild() {
+  try {
+    const r = await fetch("build.txt", { cache: "no-store" });
+    if (!r.ok) return;
+    const b = (await r.text()).trim();
+    if (built && b !== built) location.reload();
+    built = b;
+  } catch {}
+}
+checkBuild();
 
 async function connect() {
   overlay("Connecting to the Helix…", `Talking to the bridge at ${bridgeHost}.`);
@@ -37,6 +51,7 @@ async function connect() {
     await reloadAll();
     $("overlay").hidden = true;
     setConn(true);
+    level?.reset();
     pollLoop();
   } catch (e) {
     S.s = null;
@@ -883,7 +898,8 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme
 paintTheme(); paintUndo();
 
 // Test hook for the browser tests (inspects state; changes nothing).
-window.__hx = { S, describe, reloadDoc: () => reloadDoc(), readStored: (sl, i) => S.s.readStored(sl, i), ready: () => !!S.doc && !S.busy && !sending && !outbox.size };
+var level = initLevel({ S, active, valueIn, describe, toast, docChange, inSnapshot, checkBuild }, bridgeHost);
+window.__hx = { S, describe, level, reloadDoc: () => reloadDoc(), readStored: (sl, i) => S.s.readStored(sl, i), ready: () => !!S.doc && !S.busy && !sending && !outbox.size };
 connect();
 
 // Show the bridge's firmware version on the status button's tooltip.

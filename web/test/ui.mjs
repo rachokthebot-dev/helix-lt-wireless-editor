@@ -33,6 +33,8 @@ try {
   await idle();
   ok("connects and shows the loaded preset", !!(await page.textContent("#presetName")).trim(), await page.textContent("#presetName"));
 
+  // never throw away someone's work: the test switches presets, which discards unsaved edits
+  if (await ev(() => window.__hx.S.dirty)) throw new Error("the loaded preset has unsaved edits; save or revert them first");
   // Work on FACTORY 1 01A.
   if ((await ev(() => [window.__hx.S.info.setlist, window.__hx.S.info.slot].join())) !== "0,0") {
     await page.selectOption("#setlist", "0"); await settle(); // selects FACTORY 1's first preset, 01A
