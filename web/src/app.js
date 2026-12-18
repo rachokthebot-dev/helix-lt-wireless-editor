@@ -93,6 +93,8 @@ async function reloadDoc() {
   S.blob = await S.s.readCurrent();
   S.doc = parsePreset(S.blob);
   S.lastSnap = S.doc.activeSnapshot;
+  // the DSP load comes with the preset info; refresh it with the document (model changes move it)
+  try { const i = await S.s.presetInfo(); if (S.info && i.setlist === S.info.setlist && i.slot === S.info.slot) S.info.dsp = i.dsp; } catch {}
   if (!S.doc.slots.some((x) => x.number === S.sel && visible(x))) S.sel = (S.doc.slots.find((x) => x.kind === KIND.block && x.model !== null) || S.doc.slots[0]).number;
   renderSnaps(); renderFlow(); renderInspector();
 }
@@ -275,9 +277,25 @@ function tile(slot) {
     return `<button class="io ${slot.number === S.sel ? "selio" : ""}" data-n="${slot.number}" data-i="${slot.index}" data-node aria-selected="${slot.number === S.sel}"><b>${d.name}</b>${esc(where.replace(/ \(.*/, ""))}</button>`;
   }
   const dots = slot.kind === KIND.block ? S.doc.snapshots.map((_, k) => `<i class="${onIn(slot, k) ? "on" : ""} ${k === active() ? "cur" : ""}"></i>`).join("") : "";
-  const where = slot.kind === KIND.split || slot.kind === KIND.join ? `<span class="where">${esc(junctionWhere(slot))}</span>` : `<span class="snapdots" aria-hidden="true">${dots}</span>`;
+  const sum = slot.kind === KIND.split || slot.kind === KIND.join ? junctionSummary(slot) : "";
+  const where = slot.kind === KIND.split || slot.kind === KIND.join ? `<span class="where">${esc(junctionWhere(slot))}</span>${sum ? `<span class="jsum" title="${esc(sum)}">${esc(sum)}</span>` : ""}` : `<span class="snapdots" aria-hidden="true">${dots}</span>`;
   return `<button class="block ${on ? "" : "off"} ${slot.kind !== KIND.block ? "fixture" : ""}" style="--c:${d.color}" data-n="${slot.number}" data-i="${slot.index}" data-node aria-selected="${slot.number === S.sel}"
     aria-label="${esc(d.name)}, ${d.cat}, ${on ? "on" : "bypassed"}"><span class="led"></span><span class="cat">${SHORT[d.cat] || d.cat}</span><span class="model">${esc(d.name)}</span>${where}</button>`;
+}
+/** What a split or merge does, in words: "evenly to A and B", "A 0.0 dB · B −3.0 dB". */
+function junctionSummary(slot) {
+  const d = describe(slot), v = (id) => { const p = d.params.find((q) => q.id === id); return p ? { p, x: slot.values[p.index] } : null; };
+  const f = (id) => { const q = v(id); return q ? format(q.p, q.x) : ""; };
+  const id = d.params.map((p) => p.id);
+  if (id.includes("BalanceA")) {
+    const a = v("BalanceA"), b = v("BalanceB");
+    return a && b && Math.abs(a.x - 0.5) < 0.01 && Math.abs(b.x - 0.5) < 0.01 ? "evenly to A and B" : `A ${f("BalanceA")} · B ${f("BalanceB")}`;
+  }
+  if (id.includes("RouteTo")) return `route ${f("RouteTo")}`;
+  if (id.includes("Frequency")) return `crossover ${f("Frequency")}${v("Reverse")?.x ? ", reversed" : ""}`;
+  if (id.includes("Threshold")) return `dynamic, threshold ${f("Threshold")}${v("Reverse")?.x ? ", reversed" : ""}`;
+  if (id.includes("A Level")) return `A ${f("A Level")} · B ${f("B Level")}${v("B Polarity")?.x ? " · B inverted" : ""}`;
+  return "";
 }
 /** Where path B leaves or rejoins the main line. A junction attaches before main slot `attach` (1 = right after the input, 9 = just before the output). */
 function attachOf(slot) { return slot.attach ?? (slot.kind === KIND.split ? 1 : 9); }
@@ -298,7 +316,8 @@ function renderFlow() {
     const a = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => byIdx(i)).filter((x) => x && !isEmpty(x));
     // Path B is a lane under the main line, column for column: the split sits under the input and the merge under the output.
     const label = pathBUsed(dsp) ? `Path ${dsp + 1}A · ${dsp + 1}B` : `Path ${dsp + 1}A`;
-    rows.push(`<span class="rowlabel">DSP ${dsp + 1} · ${label}</span><div class="chain" data-chain="main" data-dsp="${dsp}">${a.map(tile).join("")}</div>`);
+    const ld = S.info?.dsp?.[dsp], load = typeof ld === "number" ? ` · <b class="dspload ${ld >= 90 ? "hot" : ld >= 75 ? "warm" : ""}" title="DSP ${dsp + 1} load, as the Helix reports it">${Math.round(ld)}%</b>` : "";
+    rows.push(`<span class="rowlabel">DSP ${dsp + 1}${load} · ${label}</span><div class="chain" data-chain="main" data-dsp="${dsp}">${a.map(tile).join("")}</div>`);
     if (pathBUsed(dsp)) {
       const b = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19].map((i) => byIdx(i)).filter((x) => x && !isEmpty(x));
       rows.push(`<div class="chain" data-chain="b" data-dsp="${dsp}" data-split="${attachOf(byIdx(10))}" data-join="${attachOf(byIdx(19))}">${b.map(tile).join("")}</div>`);
@@ -390,6 +409,12 @@ function renderInspector() {
       const choices = opts.map((o, i) => (i >= lo && i <= hi ? `<option value="${i}" ${i === Math.round(v) ? "selected" : ""}>${esc(o)}</option>` : "")).join("");
       return `<div class="param"><select data-j="${p.index}" data-id="${p.id}" aria-label="${esc(p.name)}">${choices}</select><span class="n">${esc(p.name)}</span>${sbtn}</div>`;
     }
+    if (slot.kind === KIND.output && p.id === "gain" && typeof v === "number") {
+      // the Output level as a fader: it's the preset's volume, and Align/Level move it
+      const lo = Math.max(p.min ?? -120, -40), hi = Math.min(p.max ?? 20, 20);
+      return `<div class="param fader"><input type="range" class="ofader" data-j="${p.index}" min="${lo}" max="${hi}" step="0.1" value="${v}" aria-label="${esc(p.name)}" aria-valuetext="${esc(format(p, v))}" style="--c:${d.color}">
+        <span class="v">${esc(format(p, v))}</span><span class="n">${esc(p.name)}</span>${sbtn}${spark}</div>`;
+    }
     return `<div class="param"><div class="knob" data-j="${p.index}" role="slider" tabindex="0" aria-label="${esc(p.name)}" aria-valuetext="${esc(format(p, v))}">${arc(toNorm(p, v), d.color)}<span class="v">${esc(format(p, v))}</span></div>
       <span class="n">${esc(p.name)}</span>${sbtn}${spark}</div>`;
   }).join("");
@@ -413,6 +438,11 @@ function renderInspector() {
   document.querySelectorAll("#inspector select").forEach((sel) => sel.onchange = () => { const p = pOf(sel.dataset.j); setValue(slot, p, +sel.value, true); });
   document.querySelectorAll("#inspector .sbtn").forEach((b) => b.onclick = () => toggleControlled(slot, pOf(b.dataset.per)));
   document.querySelectorAll("#inspector .knob").forEach((k) => wireKnob(k, slot, pOf(k.dataset.j), d.color));
+  document.querySelectorAll("#inspector .ofader").forEach((f) => {
+    const p = pOf(f.dataset.j), out = f.parentElement.querySelector(".v");
+    f.oninput = () => { const v = Math.round(+f.value * 10) / 10; slot.values[p.index] = v; out.textContent = format(p, v); f.setAttribute("aria-valuetext", format(p, v)); queueParam(slot, p, v); setDirty(true); };
+    f.ondblclick = () => { f.value = 0; f.oninput(); };   // double-click: back to 0 dB
+  });
 }
 
 // Knob drags: the newest value per parameter goes out; older ones are dropped.

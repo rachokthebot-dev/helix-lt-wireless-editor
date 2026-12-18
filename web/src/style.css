@@ -428,3 +428,8 @@ a.icon { color: inherit; text-decoration: none; }
   .lv-prow .lv-ptrack { grid-column: 1 / -1; height: 30px; }
 }
 @media (prefers-reduced-motion: no-preference) { .lv-plot .lv-ptrack .lv-pd, .lv-plot .lv-ptrack .lv-pl { transition: left .2s, width .2s; } }
+.rowlabel .dspload { font-weight: 700; color: var(--fg); } .rowlabel .dspload.warm { color: var(--warn, #c98a00); } .rowlabel .dspload.hot { color: var(--hot); }
+.block .jsum { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.param.fader { grid-column: span 3; min-width: 240px; }
+.param .ofader { width: 100%; accent-color: var(--accent-fill); height: 28px; }
+.param.fader .v { font-family: var(--mono); font-size: 13px; }

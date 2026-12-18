@@ -128,7 +128,11 @@ export class HelixSession {
   presetInfo() { return this.run(() => this._presetInfo()); }
   async _presetInfo() {
     const v = await this._request(CH.data, Op.presetInfo, null);
-    return { setlist: v.get(K.setlist), slot: v.get(K.presetIndex), name: text(v.get(K.name)) };
+    // key 83: DSP load per DSP in hundredths of a percent, as HX Edit's getDspLoad reads it. The LT fills in DSP 1
+    // only (DSP 2 reads 0, which HX Edit also treats as unknown).
+    const load = v.get(83);
+    return { setlist: v.get(K.setlist), slot: v.get(K.presetIndex), name: text(v.get(K.name)),
+      dsp: Array.isArray(load) ? load.map((x) => (typeof x === "number" && x > 0 ? x / 100 : null)) : [] };
   }
   /** The loaded preset's document blob, unsaved edits included. */
   readCurrent() { return this.run(async () => (await this._request(CH.data, Op.readPreset, null)).bytes); }
