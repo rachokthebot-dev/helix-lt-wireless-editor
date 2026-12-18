@@ -42,7 +42,8 @@ bool web_up(void);
 
 // ota.c (web.c passes its server to ota_register)
 #include "esp_http_server.h"
-void ota_register(httpd_handle_t server);   // POST /ota, POST /ota-www
+void ota_register(httpd_handle_t server);
+void reamp_register(httpd_handle_t server);  // POST /reamp (reamp.c)   // POST /ota, POST /ota-www
 void ota_confirm_start(void);                // a firmware on trial confirms itself once the network is up
 const char *ota_slot(void);                  // the app slot running, "ota_0" or "ota_1"
 bool ota_on_trial(void);                     // running a new firmware that hasn't confirmed itself yet
@@ -55,6 +56,11 @@ bool usb_link_power_cycle(void);
 size_t usb_link_config_desc(uint8_t *out, size_t cap);
 void usb_link_audio_stats(char *out, size_t cap);
 size_t usb_link_audio_dump(uint8_t *out, size_t cap);   // one raw capture transfer   // JSON counters for /status.json   // raw configuration descriptor, 0 if no Helix            // port power off/on; false if a client holds the Helix
+// Play `play` (mono, 48 kHz, may be NULL) into USB playback channels out_ch/out_ch+1 (0-based: 0 = USB 1/2,
+// 2 = USB 3/4) while recording capture channel rec_ch (0-based: 0 = USB 1, 6 = the DI) into rec. Blocks.
+// Returns samples recorded; err: 0 ok, 1 no audio stream, 2 busy, 3 stalled.
+void usb_link_audio_quiesce(void);          // stop both audio streams cleanly before a restart
+size_t usb_link_reamp(const float *play, size_t play_n, int out_ch, float *rec, size_t rec_n, int rec_ch, int *err);
 bool usb_session_open(usb_rx_fn on_rx);     // claim + clear halts + start reading
 int  usb_session_write(const uint8_t *data, size_t len, uint32_t timeout_ms); // 0 ok, -1 failed
 int  usb_session_write_burst(const uint8_t *buf, size_t len); // several frames, paced by the Helix's acks

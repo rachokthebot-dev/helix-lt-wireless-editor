@@ -108,6 +108,7 @@ static void restart_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(800));
     esp_unregister_shutdown_handler((shutdown_handler_t)esp_wifi_stop);
+    usb_link_audio_quiesce();
     esp_restart();
 }
 
@@ -208,6 +209,7 @@ static void confirm_task(void *arg)
     ESP_LOGE(TAG, "new firmware didn't get its network up in %lld s: going back to the previous one", TRIAL_US / 1000000);
     vTaskDelay(pdMS_TO_TICKS(200));
     esp_unregister_shutdown_handler((shutdown_handler_t)esp_wifi_stop); // see restart_task
+    usb_link_audio_quiesce();
     esp_ota_mark_app_invalid_rollback_and_reboot();
 }
 

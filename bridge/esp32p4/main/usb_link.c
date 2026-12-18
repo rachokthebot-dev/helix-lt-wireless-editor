@@ -236,13 +236,61 @@ static void fill_tone(usb_transfer_t *t)
         f[n * 8 + 0] = v; f[n * 8 + 1] = v;
     }
 }
+// Reamp job: play a mono buffer into one USB playback pair while recording one capture channel, both starting
+// on the next transfer. The Helix is the clock (implicit feedback); 6 frames per microframe is its 48 kHz rate.
+static const float *volatile s_job_play; static volatile size_t s_job_play_n, s_job_play_pos; static volatile int s_job_out_ch;
+static float *volatile s_job_rec; static volatile size_t s_job_rec_n, s_job_rec_pos; static volatile int s_job_rec_ch;
+static volatile bool s_job_on;
+static volatile bool s_out_started;   // defined with the playback start below
+static void fill_job(usb_transfer_t *t)
+{
+    int32_t *f = (int32_t *)t->data_buffer;
+    memset(f, 0, AUDIO_PKTS * OUT_PKT);
+    if (!s_job_on || !s_job_play) return;
+    int c = s_job_out_ch;
+    for (int n = 0; n < AUDIO_PKTS * 6 && s_job_play_pos < s_job_play_n; n++) {
+        float x = s_job_play[s_job_play_pos++];
+        if (x > 1.0f) x = 1.0f; else if (x < -1.0f) x = -1.0f;
+        int32_t v = (int32_t)(x * 2147483392.0f) & 0xFFFFFF00;
+        f[n * 8 + c] = v; f[n * 8 + c + 1] = v;
+    }
+}
+static void record_job(const uint8_t *data, size_t bytes)
+{
+    if (!s_job_on || !s_job_rec) return;
+    size_t stride = 4u * AUDIO_CHANNELS, n = bytes / stride;
+    int c = s_job_rec_ch;
+    for (size_t k = 0; k < n && s_job_rec_pos < s_job_rec_n; k++) {
+        const uint8_t *q = data + k * stride + 4 * c;
+        int32_t v = (int32_t)((uint32_t)q[0] | (uint32_t)q[1] << 8 | (uint32_t)q[2] << 16 | (uint32_t)q[3] << 24);
+        s_job_rec[s_job_rec_pos++] = (float)v * (1.0f / 2147483648.0f);
+    }
+}
+size_t usb_link_reamp(const float *play, size_t play_n, int out_ch, float *rec, size_t rec_n, int rec_ch, int *err)
+{
+    *err = 0;
+    if (!s_audio_on || !s_out_started) { *err = 1; return 0; }   // no audio stream from the Helix
+    if (s_job_on) { *err = 2; return 0; }
+    s_job_play = play; s_job_play_n = play ? play_n : 0; s_job_play_pos = 0; s_job_out_ch = out_ch;
+    s_job_rec = rec; s_job_rec_n = rec_n; s_job_rec_pos = 0; s_job_rec_ch = rec_ch;
+    s_job_on = true;
+    int64_t limit = esp_timer_get_time() + (int64_t)(rec_n / 48 + 3000) * 1000;
+    while (s_job_rec_pos < s_job_rec_n && esp_timer_get_time() < limit) vTaskDelay(pdMS_TO_TICKS(20));
+    s_job_on = false;
+    vTaskDelay(pdMS_TO_TICKS(20));   // let the callbacks see it
+    size_t got = s_job_rec_pos;
+    ESP_LOGI(TAG, "reamp: played %u of %u samples, recorded %u of %u", (unsigned)s_job_play_pos, (unsigned)s_job_play_n, (unsigned)got, (unsigned)rec_n);
+    s_job_play = NULL; s_job_rec = NULL;
+    if (got < rec_n) *err = 3;       // the stream stalled
+    return got;
+}
 static void audio_out_cb(usb_transfer_t *t)
 {
     for (int i = 0; i < t->num_isoc_packets; i++) {
         if (t->isoc_packet_desc[i].status == USB_TRANSFER_STATUS_COMPLETED) s_op_ok++; else { s_op_bad++; s_op_status = t->isoc_packet_desc[i].status; }
         s_op_actual = t->isoc_packet_desc[i].actual_num_bytes;
     }
-    fill_tone(t);
+    if (TEST_TONE) fill_tone(t); else fill_job(t);
     s_ox_done++; s_ox_last = t->status; if (t->status == USB_TRANSFER_STATUS_COMPLETED) s_ox_ok++;
     if (s_audio_on && t->status != USB_TRANSFER_STATUS_NO_DEVICE && t->status != USB_TRANSFER_STATUS_CANCELED
         && usb_host_transfer_submit(t) == ESP_OK) return;
@@ -297,6 +345,8 @@ static void audio_cb(usb_transfer_t *t)
             if (d->actual_num_bytes) { s_ax_pkts++; s_ax_bytes += d->actual_num_bytes; }
             if (d->status == USB_TRANSFER_STATUS_COMPLETED && d->actual_num_bytes)
                 meter_feed(t->data_buffer + i * AUDIO_MPS, d->actual_num_bytes, AUDIO_CHANNELS);
+            if (d->status == USB_TRANSFER_STATUS_COMPLETED && d->actual_num_bytes)
+                record_job(t->data_buffer + i * AUDIO_MPS, d->actual_num_bytes);
         }
         if (s_out_dev && !s_out_started && s_ax_pkts) start_out();
     }
@@ -398,6 +448,21 @@ static void audio_start_task(void *arg)
     if (PLAY_SILENCE) { s_out_dev = dev; set_interface(dev, OUT_IFACE, 1); }
     ESP_LOGI(TAG, "audio: streaming the Helix's output, %u Hz, %d channels (metering 1/2)", rate, AUDIO_CHANNELS);
     vTaskDelete(NULL);
+}
+
+// Before a restart: let both audio streams run dry and put both streaming interfaces back to alt 0. A stream
+// cut off mid-flight (reboot, OTA) leaves the Helix's playback stuck until it is power-cycled: macOS then got
+// silence too (2026-12-18). Runs from any task; the control requests are completed by the client task.
+void usb_link_audio_quiesce(void)
+{
+    usb_device_handle_t dev = s_dev;
+    if (!dev || !s_audio_on) return;
+    s_job_on = false;
+    s_audio_on = false;
+    for (int i = 0; i < 50 && (s_audio_inflight > 0 || s_out_inflight > 0); i++) vTaskDelay(pdMS_TO_TICKS(10));
+    set_interface(dev, OUT_IFACE, 0);
+    set_interface(dev, AUDIO_IFACE, 0);
+    ESP_LOGI(TAG, "audio: streams stopped for restart (in flight %d/%d)", s_audio_inflight, s_out_inflight);
 }
 
 // Called from the client task when the Helix goes away: stop the stream and release the interface.

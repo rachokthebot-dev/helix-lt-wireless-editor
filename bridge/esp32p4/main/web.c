@@ -261,7 +261,7 @@ void web_start(void)
     cfg.close_fn = on_close;
     cfg.lru_purge_enable = true;
     cfg.max_open_sockets = 7;
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 16;
     if (httpd_start(&s_server, &cfg) != ESP_OK) { ESP_LOGE(TAG, "HTTP server failed to start"); return; }
     httpd_uri_t ws = { .uri = "/ws", .method = HTTP_GET, .handler = ws_handler, .is_websocket = true, .ws_post_handshake_cb = ws_opened };
     httpd_uri_t files = { .uri = "/*", .method = HTTP_GET, .handler = file_handler };
@@ -281,6 +281,7 @@ void web_start(void)
     httpd_register_uri_handler(s_server, &logu);
     httpd_register_uri_handler(s_server, &stat);
     ota_register(s_server);
+    reamp_register(s_server);
     httpd_register_uri_handler(s_server, &files);
     ESP_LOGI(TAG, "editor at http://helixbridge.local/");
 }
