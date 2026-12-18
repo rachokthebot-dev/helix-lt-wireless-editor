@@ -116,3 +116,39 @@ export function plan(rows, t) {
   }
   return [...out.values()];
 }
+
+/** BS.1770 integrated loudness (LUFS, gated) of mono samples at 48 kHz; null when nothing is above the gate. */
+export function integratedLufs(x, rate = 48000) {
+  // K-weighting at 48 kHz: high shelf, then high pass (ITU-R BS.1770-4 coefficients)
+  const biquad = (inp, b, a) => {
+    const out = new Float32Array(inp.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < inp.length; i++) { const y = b[0] * inp[i] + b[1] * x1 + b[2] * x2 - a[1] * y1 - a[2] * y2; x2 = x1; x1 = inp[i]; y2 = y1; y1 = y; out[i] = y; }
+    return out;
+  };
+  const k = biquad(biquad(x, [1.53512485958697, -2.69169618940638, 1.19839281085285], [1, -1.69065929318241, 0.73248077421585]),
+                   [1, -2, 1], [1, -1.99004745483398, 0.99007225036621]);
+  const blk = Math.round(0.4 * rate), hop = Math.round(0.1 * rate), z = [];
+  for (let s = 0; s + blk <= k.length; s += hop) { let e = 0; for (let i = s; i < s + blk; i++) e += k[i] * k[i]; z.push(e / blk); }
+  const L = (m) => -0.691 + 10 * Math.log10(m);
+  const abs = z.filter((m) => m > 0 && L(m) > -70);
+  if (!abs.length) return null;
+  const rel = L(abs.reduce((a, m) => a + m, 0) / abs.length) - 10;
+  const g = abs.filter((m) => L(m) > rel);
+  return L(g.reduce((a, m) => a + m, 0) / g.length);
+}
+
+/** The `seconds` of steady playing at the middle loudness of a take (mono): windows where every 100 ms is above
+ *  -50 dBFS, the one whose loudness is the median. null if no such window. */
+export function steadyClip(x, rate = 48000, seconds = 3) {
+  const hop = Math.round(0.1 * rate), n = Math.round(seconds * rate), blocks = [];
+  for (let s = 0; s + hop <= x.length; s += hop) { let e = 0; for (let i = s; i < s + hop; i++) e += x[i] * x[i]; blocks.push(10 * Math.log10(e / hop + 1e-20)); }
+  const per = Math.round(n / hop), cands = [];
+  for (let b = 0; b + per <= blocks.length; b++) {
+    const w = blocks.slice(b, b + per);
+    if (w.every((v) => v > -50)) cands.push([b, w.reduce((a, v) => a + 10 ** (v / 10), 0)]);
+  }
+  if (!cands.length) return null;
+  cands.sort((p, q) => p[1] - q[1]);
+  const b = cands[Math.floor(cands.length / 2)][0];
+  return x.slice(b * hop, b * hop + n);
+}

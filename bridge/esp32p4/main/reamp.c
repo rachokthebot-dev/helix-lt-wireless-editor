@@ -10,6 +10,8 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "bridge.h"
 
 static const char *TAG = "reamp";
@@ -31,7 +33,7 @@ static esp_err_t fail(httpd_req_t *req, const char *status, const char *msg)
     return httpd_resp_sendstr(req, msg);
 }
 
-static esp_err_t reamp_handler(httpd_req_t *req)
+static esp_err_t reamp_work(httpd_req_t *req)
 {
     int out = qint(req, "out", 3), rec = qint(req, "rec", 1), tail = qint(req, "tail", 1000), secs = qint(req, "seconds", 15);
     if (out < 1 || out > 7 || !(out & 1) || rec < 1 || rec > 8 || tail < 0 || tail > 10000 || secs < 1 || secs > MAX_SECONDS)
@@ -66,6 +68,31 @@ static esp_err_t reamp_handler(httpd_req_t *req)
     if (e == ESP_OK) e = httpd_resp_send_chunk(req, NULL, 0);
     free(recb);
     return e;
+}
+
+// The work runs in its own task so the server stays free for the editor's WebSocket and other pages while
+// audio plays (a reamp takes as long as the audio, plus the transfer).
+static volatile bool s_busy;
+static void reamp_task(void *arg)
+{
+    httpd_req_t *req = arg;
+    reamp_work(req);
+    httpd_req_async_handler_complete(req);
+    s_busy = false;
+    vTaskDelete(NULL);
+}
+
+static esp_err_t reamp_handler(httpd_req_t *req)
+{
+    if (s_busy) return fail(req, "409 Conflict", "another reamp is running\n");
+    httpd_req_t *copy = NULL;
+    if (httpd_req_async_handler_begin(req, &copy) != ESP_OK) return fail(req, "500 Internal Server Error", "no async slot\n");
+    s_busy = true;
+    if (xTaskCreate(reamp_task, "reamp", 6144, copy, 4, NULL) != pdPASS) {
+        s_busy = false; httpd_req_async_handler_complete(copy);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
 }
 
 void reamp_register(httpd_handle_t server)

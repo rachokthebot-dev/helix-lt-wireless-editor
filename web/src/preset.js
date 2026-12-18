@@ -185,6 +185,20 @@ function splice(blob, start, end, bytes) {
 }
 
 /**
+ * Sets an Input block's Input From (key 5) or an Output block's Output To (key 6) inside the document, leaving
+ * everything else as it is. Changing them with opcode 42 instead drops the block's snapshot-controlled settings
+ * (per-snapshot Output levels, input gate). value: a positive fixint (0..127).
+ */
+export function setIoBlob(blob, number, value) {
+  const dsp = Math.floor(number / 20), i = number % 20, d = parsePreset(blob);
+  const slot = d.slots.find((x) => x.number === number);
+  if (!slot || (slot.kind !== KIND.input && slot.kind !== KIND.output)) throw new Error(`slot ${number} is not an input or output`);
+  const [s, e] = spanOf(blob, [dsp, 22, i, 20, slot.kind === KIND.input ? 5 : 6]);
+  if (!(value >= 0 && value <= 127)) throw new Error("routing value out of range");
+  return splice(blob, s, e, Uint8Array.of(value));
+}
+
+/**
  * Copies one snapshot's state - block on/off, controlled values, footswitch
  * states - over another's, keeping the target's name, colour and tempo.
  * Neither may be the active snapshot: its live state is in the slots, not its entry.

@@ -1,0 +1,296 @@
+<title>Align Snapshots Mockup</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: the editor's glass sheet; a dot plot per snapshot on one LUFS axis, numbers at the right edge,
+   the recording's chart at the bottom. Tokens are the editor's own (web/src/style.css). */
+:root {
+  --bg: #eef0f3; --panel: #ffffff; --line: #d3d8de; --fg: #15181c; --muted: #5d6570;
+  --accent: #b97c06; --accent-fill: #f2b33d; --accent-ink: #1a1405; --ok: #1f9d58; --hot: #e2553a; --cool: #2f7fd6; --warn: #c98a00;
+  --glass: rgb(255 255 255 / .55); --glass-strong: rgb(255 255 255 / .86); --glass-edge: rgb(255 255 255 / .7); --glass-hi: rgb(255 255 255 / .9);
+  --amb1: rgb(242 179 61 / .30); --amb2: rgb(47 127 214 / .22); --amb3: rgb(224 50 47 / .16); --track: rgb(20 24 28 / .06);
+  --display: "Avenir Next Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --body: -apple-system, "Segoe UI", Roboto, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121315; --panel: #1b1d20; --line: #33373c; --fg: #e9ebee; --muted: #8d939b;
+  --accent: #f2b33d; --ok: #4fd18b; --hot: #ff7a59; --cool: #5aa9ff; --warn: #f2c14d;
+  --glass: rgb(36 39 44 / .52); --glass-strong: rgb(30 32 36 / .88); --glass-edge: rgb(255 255 255 / .12); --glass-hi: rgb(255 255 255 / .16);
+  --amb1: rgb(242 179 61 / .16); --amb2: rgb(47 127 214 / .18); --amb3: rgb(224 50 47 / .14); --track: rgb(255 255 255 / .06); color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121315; --panel: #1b1d20; --line: #33373c; --fg: #e9ebee; --muted: #8d939b;
+  --accent: #f2b33d; --ok: #4fd18b; --hot: #ff7a59; --cool: #5aa9ff; --warn: #f2c14d;
+  --glass: rgb(36 39 44 / .52); --glass-strong: rgb(30 32 36 / .88); --glass-edge: rgb(255 255 255 / .12); --glass-hi: rgb(255 255 255 / .16);
+  --amb1: rgb(242 179 61 / .16); --amb2: rgb(47 127 214 / .18); --amb3: rgb(224 50 47 / .14); --track: rgb(255 255 255 / .06); color-scheme: dark }
+
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--fg); font-family: var(--body);
+  background: radial-gradient(60% 50% at 8% 0%, var(--amb1), transparent 70%), radial-gradient(50% 45% at 95% 12%, var(--amb2), transparent 70%),
+    radial-gradient(55% 50% at 55% 105%, var(--amb3), transparent 70%), var(--bg); background-attachment: fixed; }
+button, select, input { font: inherit; color: inherit; }
+button { background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.page { max-width: 1040px; margin: 0 auto; display: grid; gap: 12px; padding-block: 14px 28px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.mock { font: 600 11px/1.5 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+.sheet { border-radius: 22px; padding: 16px 18px; display: grid; gap: 14px; min-width: 0;
+  background: var(--glass-strong); -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-hi), 0 18px 50px rgb(0 0 0 / .16); }
+.head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.head h1 { margin: 0; font-family: var(--display); font-size: 24px; text-wrap: balance; }
+.head h1 small { font-family: var(--mono); font-size: 13px; color: var(--accent); font-weight: 500; margin-right: 6px; }
+.sub { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.x { width: 32px; height: 32px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); flex: 0 0 auto; }
+
+.ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; color: var(--muted); }
+.ctl select, .ctl input { padding: 5px 8px; border-radius: 9px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font-size: 13px; }
+.ctl input { width: 64px; font-family: var(--mono); text-align: right; }
+.seg { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--track); }
+.seg button { padding: 4px 11px; border-radius: 999px; font-size: 12.5px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--panel); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.offs[hidden] { display: none; }
+
+/* the plot: label | role | track | measured | change */
+.plot { display: grid; grid-template-columns: minmax(110px, 170px) 96px minmax(0, 1fr) 64px 150px; column-gap: 12px; align-items: center; font-size: 13.5px; }
+.axis { display: contents; }
+.axis .scale { position: relative; height: 22px; font: 11px var(--mono); color: var(--muted); }
+.axis .scale span { position: absolute; bottom: 2px; transform: translateX(-50%); font-variant-numeric: tabular-nums; }
+.axis .h { font: 600 11px var(--body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); align-self: end; padding-bottom: 4px; }
+.axis .h.r { text-align: right; }
+.row { display: contents; }
+.row > * { padding-block: 7px; border-top: 1px solid var(--line); min-height: 40px; display: flex; align-items: center; }
+.row .name { gap: 6px; min-width: 0; }
+.row .name b { font-family: var(--mono); font-weight: 500; color: var(--muted); font-size: 12px; }
+.row .name span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .name em { font-style: normal; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.row select { padding: 3px 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font-size: 12.5px; width: 100%; }
+.row .num { justify-content: flex-end; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.row .chg { justify-content: flex-end; gap: 6px; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chg b { padding: 2px 7px; border-radius: 999px; font-weight: 700; font-size: 12.5px; }
+.chg b.up { background: color-mix(in srgb, var(--cool) 16%, transparent); color: var(--cool); }
+.chg b.down { background: color-mix(in srgb, var(--hot) 16%, transparent); color: var(--hot); }
+.chg small { color: var(--muted); font-size: 11.5px; }
+.chg .on { color: var(--muted); font-family: var(--body); font-size: 12.5px; }
+.chg .held { color: var(--warn); font-family: var(--body); font-size: 11.5px; }
+.row.off > :not(:first-child) { opacity: .4; }
+.row.sel > * { background: color-mix(in srgb, var(--accent-fill) 10%, transparent); }
+
+.track { position: relative; height: 40px; }
+.track .rail { position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--line); }
+.track .grid { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--track); }
+.track .tgt { position: absolute; top: 6px; bottom: 6px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ok); }
+.track .link { position: absolute; top: 50%; height: 2px; margin-top: -1px; border-radius: 1px; }
+.track .dot { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; }
+.track .dot.now { box-shadow: 0 0 0 2px var(--panel); }
+.track .dot.after { width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; background: var(--panel); border: 2px solid var(--fg); }
+.q { --c: var(--cool); } .l { --c: var(--hot); } .t { --c: var(--muted); }
+.track .dot.now { background: var(--c); } .track .link { background: var(--c); }
+
+.notyet { font-size: 13px; color: var(--muted); }
+.notyet b { color: var(--fg); font-weight: 600; }
+
+.chartwrap { position: relative; display: grid; gap: 4px; }
+.chartwrap h2 { margin: 0; font: 600 11px var(--body); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+canvas { width: 100%; height: 150px; display: block; border-radius: 12px; background: var(--track); cursor: pointer; touch-action: none; }
+.cue { position: absolute; right: 10px; bottom: 20px; font-size: 11px; color: var(--muted); pointer-events: none; }
+
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 13px; }
+.foot .sum { color: var(--muted); flex: 1 1 260px; min-width: 0; }
+.legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.legend i.a { background: var(--panel); border: 2px solid var(--fg); }
+.btn { padding: 8px 16px; border-radius: 999px; background: var(--glass); border: 1px solid var(--glass-edge); font-size: 14px; }
+.go { padding: 8px 18px; border-radius: 999px; background: var(--accent-fill); color: var(--accent-ink); font-weight: 600; font-size: 14px; }
+.go[disabled] { opacity: .5; cursor: default; }
+.toast { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); padding: 10px 16px; border-radius: 999px;
+  background: var(--glass-strong); border: 1px solid var(--glass-edge); box-shadow: 0 8px 28px rgb(0 0 0 / .18); font-size: 14px; max-width: calc(100% - 32px); }
+
+/* phone: each snapshot is its own block, its dot track on a line of its own */
+@media (max-width: 760px) {
+  .plot { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .axis { display: none; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) 92px auto; column-gap: 10px; border-top: 1px solid var(--line); padding-block: 4px; }
+  .row > * { border-top: 0; padding-block: 3px; min-height: 0; }
+  .row .wide { display: none; }
+  .row .track { grid-column: 1 / -1; height: 30px; }
+}
+@media (prefers-reduced-motion: no-preference) { .track .dot, .track .link { transition: left .2s, width .2s; } }
+</style>
+
+<div class="page">
+  <span class="mock">Mockup · example recording · opens when you stop Record preset</span>
+  <section class="sheet" role="dialog" aria-labelledby="t">
+    <div class="head">
+      <div><h1 id="t"><small>01A</small>Gig</h1><p class="sub">Recorded 1:46 · 5 snapshots played · loudest moving average of each, the second before each switch left out</p></div>
+      <button class="x" type="button" aria-label="Close">✕</button>
+    </div>
+
+    <div class="ctl">
+      <label for="mode">Bring to</label>
+      <select id="mode">
+        <option value="roles">Targets by role</option>
+        <option value="match">As loud as snapshot…</option>
+        <option value="middle">The middle of this recording</option>
+        <option value="typed">One level for all</option>
+      </select>
+      <span id="modeExtra"></span>
+      <span class="offs" id="offs">Rhythm <input id="ref" type="number" step="0.5" value="-18" aria-label="Rhythm target, LUFS"> · Clean <input id="offC" type="number" step="0.5" value="-1" aria-label="Clean offset, LU"> · Solo <input id="offS" type="number" step="0.5" value="3" aria-label="Solo offset, LU"></span>
+      <span class="seg" role="group" aria-label="Measure"><button type="button" id="mL" aria-pressed="true">LUFS</button><button type="button" id="mP" aria-pressed="false">Peak</button></span>
+    </div>
+
+    <div class="plot" id="plot"></div>
+    <p class="notyet" id="notyet"></p>
+
+    <div class="chartwrap">
+      <h2>The recording</h2>
+      <canvas id="chart" aria-label="The recording. Drag in a snapshot's part to move its point."></canvas>
+      <span class="cue">Drag in a snapshot's part to move its point</span>
+    </div>
+
+    <div class="foot">
+      <span class="sum" id="sum"></span>
+      <span class="legend"><span><i style="background:var(--cool)"></i>too quiet</span><span><i style="background:var(--hot)"></i>too loud</span><span><i class="a"></i>after Apply</span></span>
+      <button class="btn" type="button">Cancel</button>
+      <button class="go" type="button" id="apply"></button>
+    </div>
+  </section>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const sgn = (v) => (v > 0 ? "+" : v < 0 ? "−" : "±") + Math.abs(v).toFixed(1);
+// 01A Gig: its snapshots and Output levels as read from the Helix; the recording below is made up.
+const SNAPS = ["Clean", "Crunch", "Rhythm", "Solo", "Acoustic", "Solo 2", "BLVD", "No FX"];
+const OUT = [-0.4, 4.1, 1.3, 4.8, 3.2, 6.8, 7.1, -0.9];
+const guess = (n) => (/solo|lead/i.test(n) ? "solo" : /clean|acoustic/i.test(n) ? "clean" : "rhythm");
+
+// a recording: visits in order [snapshot, seconds, level]; snapshot 3 visited twice
+const VISITS = [[0, 18, -21.4], [1, 16, -18.7], [2, 20, -18.5], [3, 17, -16.9], [2, 12, -18.1], [5, 23, -16.8]];
+const series = [], marks = [];
+for (const [k, sec, lvl] of VISITS) {
+  marks.push({ k, i: series.length });
+  for (let i = 0; i < sec * 10; i++) {
+    const warm = Math.min(1, i / 30);   // the average fills over the first 3 s after a switch
+    series.push(lvl - 6 * (1 - warm) + Math.sin(i * 0.07 + k) * 0.9 + Math.sin(i * 0.31) * 0.35);
+  }
+}
+const markAt = (i) => { let m = null; for (const x of marks) if (x.i <= i) m = x; return m; };
+// each played snapshot: its highest full-window point, its sample peak (dBFS) and its role
+const rows = [...new Set(VISITS.map((v) => v[0]))].map((k) => {
+  let at = -1, v = -99;
+  marks.forEach((m, j) => { if (m.k !== k) return; const end = marks[j + 1]?.i ?? series.length; for (let i = m.i + 30; i < end - 10; i++) if (series[i] > v) { v = series[i]; at = i; } });
+  return { k, at, v, peak: v + 9.5 + (k === 3 || k === 5 ? 4 : 0), role: guess(SNAPS[k]), on: true };
+});
+
+let mode = "roles", matchK = 2, typed = -18, sel = null;
+const ref = () => +$("ref").value || -18;
+function targetOf(r) {
+  if (mode === "roles") return ref() + (r.role === "clean" ? +$("offC").value : r.role === "solo" ? +$("offS").value : 0);
+  if (mode === "match") return rows.find((x) => x.k === matchK).v;
+  if (mode === "middle") { const vs = rows.filter((x) => x.on && x.role !== "skip").map((x) => x.v).sort((a, b) => a - b); return vs.length ? vs[Math.floor(vs.length / 2)] : -18; }
+  return typed;
+}
+// the change, held back at ±12 dB and wherever the peak would pass −1 dBFS
+function change(r) {
+  let d = targetOf(r) - r.v, why = "";
+  if (d > 12) { d = 12; why = "held at +12 dB"; }
+  if (d < -12) { d = -12; why = "held at −12 dB"; }
+  if (r.peak + d > -1) { d = -1 - r.peak; why = "held: peak would pass −1 dBFS"; }
+  return { d, why };
+}
+
+const LO = -26, HI = -10, X = (v) => ((Math.max(LO, Math.min(HI, v)) - LO) / (HI - LO)) * 100;
+function paint() {
+  $("offs").hidden = mode !== "roles";
+  $("modeExtra").innerHTML = mode === "match" ? `<select id="matchK" aria-label="Snapshot to match">${rows.map((r) => `<option value="${r.k}" ${r.k === matchK ? "selected" : ""}>${r.k + 1} ${SNAPS[r.k]} (${r.v.toFixed(1)})</option>`).join("")}</select>`
+    : mode === "typed" ? `<input id="typed" type="number" step="0.5" value="${typed}" aria-label="Level, LUFS"> LUFS` : "";
+  if ($("matchK")) $("matchK").onchange = (e) => { matchK = +e.target.value; paint(); };
+  if ($("typed")) $("typed").oninput = (e) => { typed = +e.target.value || -18; paintRows(); };
+  paintRows();
+}
+function paintRows() {
+  // snapshots with the same role and target that measure within 0.3 LU are one sound
+  const groups = [];
+  for (const r of rows) {
+    const g = groups.find((g) => g[0].role === r.role && Math.abs(g[0].v - r.v) < 0.3 && Math.abs(targetOf(g[0]) - targetOf(r)) < 0.01);
+    g ? g.push(r) : groups.push([r]);
+  }
+  const ticks = [-26, -22, -18, -14, -10];
+  let html = `<div class="axis"><span class="h">Snapshot</span><span class="h">Role</span><div class="scale wide">${ticks.map((t) => `<span style="left:${X(t)}%">${t}</span>`).join("")}</div><span class="h r wide">LUFS</span><span class="h r">Output level</span></div>`;
+  let n = 0;
+  for (const g of groups) {
+    const r = g[0], live = r.on && r.role !== "skip", t = targetOf(r), { d, why } = change(r);
+    const cls = !live || Math.abs(d) < 0.3 ? "t" : d > 0 ? "q" : "l";
+    if (live && Math.abs(d) >= 0.3) n += g.length;
+    const name = g.length > 1 ? `<b>${g.map((x) => x.k + 1).join(", ")}</b><span>${g.map((x) => SNAPS[x.k]).join(", ")}</span><em>sound alike</em>` : `<b>${r.k + 1}</b><span>${SNAPS[r.k]}</span>`;
+    const a = X(r.v), b = X(r.v + d);
+    const outNow = OUT[r.k], chg = !live ? `<span class="on">unchanged</span>` : Math.abs(d) < 0.3 ? `<span class="on">on target</span>`
+      : `<b class="${d > 0 ? "up" : "down"}">${sgn(d)} dB</b><small>→ ${sgn(outNow + d)}</small>`;
+    html += `<div class="row ${live ? "" : "off"} ${g.some((x) => x.k === sel) ? "sel" : ""}" data-k="${r.k}">
+      <div class="name">${name}</div>
+      <div class="role"><select data-k="${r.k}" aria-label="Role of ${SNAPS[r.k]}">${["clean", "rhythm", "solo", "skip"].map((o) => `<option value="${o}" ${o === r.role ? "selected" : ""}>${o === "skip" ? "Leave alone" : o[0].toUpperCase() + o.slice(1)}</option>`).join("")}</select></div>
+      <div class="track ${cls}">${ticks.map((v) => `<i class="grid" style="left:${X(v)}%"></i>`).join("")}<i class="rail"></i>
+        ${live ? `<i class="tgt" style="left:${X(t)}%" title="Target ${t.toFixed(1)} LUFS"></i><i class="link" style="left:${Math.min(a, b)}%;width:${Math.abs(b - a)}%"></i><i class="dot after" style="left:${b}%" title="After Apply ${(r.v + d).toFixed(1)}"></i>` : ""}
+        <i class="dot now" style="left:${a}%" title="Measured ${r.v.toFixed(1)} LUFS"></i></div>
+      <div class="num wide">${($("mP").getAttribute("aria-pressed") === "true" ? r.peak : r.v).toFixed(1)}</div>
+      <div class="chg">${chg}${why && live ? `<span class="held">${why}</span>` : ""}</div></div>`;
+  }
+  $("plot").innerHTML = html;
+  $("plot").querySelectorAll("select[data-k]").forEach((s) => s.onchange = () => {
+    const k = +s.dataset.k, g = groups.find((g) => g[0].k === k);
+    g.forEach((r) => (r.role = s.value)); paint(); draw();
+  });
+  $("plot").querySelectorAll(".row").forEach((el) => el.onmouseenter = () => { sel = +el.dataset.k; draw(); });
+  const played = new Set(rows.map((r) => r.k)), missing = SNAPS.map((n, k) => (played.has(k) ? null : `${k + 1} ${n}`)).filter(Boolean);
+  $("notyet").innerHTML = missing.length ? `Not recorded: <b>${missing.join(", ")}</b>. Their Output levels stay as they are.` : "";
+  $("sum").textContent = `${groups.length} different sounds in ${rows.length} snapshots. Nothing changes on the Helix until you Apply; Undo puts it back.`;
+  $("apply").textContent = n ? `Apply ${n} change${n === 1 ? "" : "s"}` : "Nothing to change";
+  $("apply").disabled = !n;
+}
+
+// the recording, with each snapshot's point; drag inside a snapshot's part to move it
+const cv = $("chart");
+function draw() {
+  const rc = cv.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = rc.width * dpr; cv.height = rc.height * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr);
+  const W = rc.width, H = rc.height, cs = getComputedStyle(document.documentElement), col = (n) => cs.getPropertyValue(n).trim();
+  const x = (i) => (i / (series.length - 1)) * W, y = (v) => H - 18 - ((Math.max(-30, Math.min(-12, v)) + 30) / 18) * (H - 46);
+  marks.forEach((m, j) => {
+    const mx = x(m.i), nx = marks[j + 1] ? x(marks[j + 1].i) : W;
+    if (sel === m.k) { g.fillStyle = col("--accent-fill") + "26"; g.fillRect(mx, 0, nx - mx, H - 16); }
+    g.strokeStyle = col("--line"); g.beginPath(); g.moveTo(mx, 0); g.lineTo(mx, H - 16); g.stroke();
+    g.font = "11px -apple-system, system-ui, sans-serif"; g.fillStyle = col("--muted"); g.fillText(`${m.k + 1} ${SNAPS[m.k]}`, mx + 4, 13);
+  });
+  g.font = "10.5px ui-monospace, Menlo, monospace"; g.fillStyle = col("--muted"); g.textAlign = "center";
+  for (let s = 0; s <= series.length / 10; s += 15) { const tx = x(s * 10), end = tx > W - 22; g.textAlign = s === 0 ? "left" : end ? "right" : "center"; g.fillText(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`, s === 0 ? tx + 2 : end ? W - 2 : tx, H - 3); }
+  g.lineWidth = 2; g.strokeStyle = col("--cool"); g.beginPath();
+  series.forEach((v, i) => (i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v)))); g.stroke();
+  g.textAlign = "center"; g.font = "600 10.5px ui-monospace, Menlo, monospace";
+  for (const r of rows) {
+    const px = x(r.at), py = y(r.v), off = !r.on || r.role === "skip";
+    g.fillStyle = col(off ? "--muted" : "--hot"); g.beginPath(); g.arc(px, py, 4.5, 0, 7); g.fill();
+    g.strokeStyle = col("--panel"); g.lineWidth = 1.5; g.stroke();
+    g.fillStyle = col("--fg"); g.fillText(r.v.toFixed(1), Math.min(W - 16, Math.max(16, px)), Math.max(28, py - 9));
+  }
+}
+function drag(e) {
+  const rc = cv.getBoundingClientRect(), i = Math.max(0, Math.min(series.length - 1, Math.round(((e.clientX - rc.left) / rc.width) * (series.length - 1))));
+  const m = markAt(i), r = m && rows.find((x) => x.k === m.k);
+  if (!r) return;
+  r.at = i; r.v = series[i]; sel = r.k; paintRows(); draw();
+}
+cv.addEventListener("pointerdown", (e) => { cv.setPointerCapture(e.pointerId); drag(e); });
+cv.addEventListener("pointermove", (e) => { if (cv.hasPointerCapture(e.pointerId)) drag(e); });
+addEventListener("resize", draw);
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+
+$("mode").onchange = (e) => { mode = e.target.value; paint(); };
+["ref", "offC", "offS"].forEach((id) => $(id).addEventListener("input", paintRows));
+$("mL").onclick = () => { $("mL").setAttribute("aria-pressed", "true"); $("mP").setAttribute("aria-pressed", "false"); paintRows(); };
+$("mP").onclick = () => { $("mP").setAttribute("aria-pressed", "true"); $("mL").setAttribute("aria-pressed", "false"); paintRows(); };
+$("apply").onclick = () => { const el = $("toast"); el.textContent = "Mockup: Apply would set these Output levels on 01A Gig (unsaved; Undo works)."; el.hidden = false; setTimeout(() => (el.hidden = true), 2800); };
+paint(); draw();
+</script>

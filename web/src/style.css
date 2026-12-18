@@ -378,3 +378,5 @@ table.lv-align select { padding: 3px 6px; border-radius: 8px; border: 1px solid 
 @media (max-width: 520px) { table.lv-align th:nth-child(4), table.lv-align td:nth-child(4), table.lv-align th:nth-child(5), table.lv-align td:nth-child(5) { display: none; } }
 .lv-achart { height: 150px; cursor: pointer; touch-action: none; }
 .lv-histwrap[hidden] { display: none; }
+
+.lv-gpick { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-self: start; }

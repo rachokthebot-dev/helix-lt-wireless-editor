@@ -1,7 +1,7 @@
 // The Level strip (loudness of USB 1/2 against a target), Record preset and aligning its snapshots.
 // Shown only when the bridge has a /meter socket (the ESP32-P4 bridge); the S2 bridge has no audio.
-import { meterSocket, LoudnessHistory, SetRecorder, ROLES, guessRole, plan, GATE, HISTORY } from "./loudness.js";
-import { KIND } from "./preset.js";
+import { meterSocket, LoudnessHistory, SetRecorder, ROLES, guessRole, plan, GATE, HISTORY, integratedLufs, steadyClip } from "./loudness.js";
+import { KIND, parsePreset, setIoBlob } from "./preset.js";
 import { slotLabel } from "./proto.js";
 
 const $ = (id) => document.getElementById(id);
@@ -112,6 +112,11 @@ export function initLevel(api, bridgeHost) {
   recBtn.title = "Record this preset (R): play through its snapshots on the pedal, then align them at once";
   recBtn.innerHTML = `<i></i><span id="lvRecText">Record preset</span>`;
   $("save").before(recBtn);
+  const scanBtn = document.createElement("button");
+  scanBtn.className = "btn lv-scan"; scanBtn.id = "lvScan"; scanBtn.type = "button"; scanBtn.hidden = true;
+  scanBtn.title = "Level this preset silently: the bridge plays your recorded guitar through each snapshot and measures it";
+  scanBtn.innerHTML = `<span id="lvScanText">Level by reamp</span>`;
+  sec.querySelector(".lv-ctl").append(scanBtn);   // with the other level controls, not in the header
   const scrim = document.createElement("div");
   scrim.className = "lv-scrim"; scrim.id = "lvScrim"; scrim.hidden = true; scrim.innerHTML = SHEET;
   document.body.append(scrim);
@@ -130,7 +135,7 @@ export function initLevel(api, bridgeHost) {
 
   // ---------- the live readings ----------
   function onReading(r) {
-    if (!seen) { seen = true; sec.hidden = false; recBtn.hidden = false; }
+    if (!seen) { seen = true; sec.hidden = false; recBtn.hidden = false; scanBtn.hidden = false; paintGuitar(); }
     const w = where();
     if (paused) return;
     hist.push(r, w);
@@ -294,6 +299,109 @@ export function initLevel(api, bridgeHost) {
     document.querySelectorAll(".lv-role").forEach((b) => b.onclick = () => { $("lvTgt").value = (ref() + +b.dataset.off).toFixed(1); $("lvTgt").dispatchEvent(new Event("input")); });
   }
   $("lvRef").addEventListener("input", () => { store.set("ref", ref()); $("lvRefR").value = ref(); paintRoles(); });
+  // ---------- level by reamp (silent): play a recorded guitar through each snapshot over USB ----------
+  const USB78_IN = 16, USB12_OUT = 10;     // Input From / Output To values on the LT
+  const g = document.createElement("div"); g.className = "lv-gtext lv-guitar";
+  g.innerHTML = `<b>Guitar for Level by reamp</b><span id="lvGuitar"></span><span class="lv-gpick"><button class="btn" id="lvGuitarRec" type="button">Record guitar (10 s)</button>
+    <select id="lvGuitarPick" aria-label="Use a saved recording" hidden><option value="">or use a saved recording…</option></select></span>`;
+  $("lvGuide").append(g);
+  const b64 = { enc: (f) => { const u = new Uint8Array(f.buffer, f.byteOffset, f.byteLength); let t = ""; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(t); },
+    dec: (t) => { const u = Uint8Array.from(atob(t), (c) => c.charCodeAt(0)); return new Float32Array(u.buffer); } };
+  const guitar = () => { const v = store.get("guitar", null); return v && { ...v, clip: b64.dec(v.clip) }; };
+  function paintGuitar() {
+    const v = store.get("guitar", null);
+    $("lvGuitar").textContent = v ? `${v.name} · ${v.lufs.toFixed(1)} LUFS · recorded ${new Date(v.at).toLocaleDateString()}` : "None yet: record 10 s of typical playing on the guitar you gig with.";
+  }
+  const http = (path, body) => fetch(`http://${bridgeHost}${path}`, { method: "POST", body }).then(async (r) => {
+    if (!r.ok) throw new Error((await r.text()).trim() || `HTTP ${r.status}`); return new Float32Array(await r.arrayBuffer()); });
+  // Saved recordings packed into the editor's build (web/tools/di-clips.py): 3 s of chords or notes per guitar.
+  fetch("di.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : [])).then((list) => {
+    if (!list.length) return;
+    $("lvGuitarPick").innerHTML += list.map((d) => `<option value="${esc(d.file)}" data-name="${esc(`${d.name} · ${d.take}`)}" data-lufs="${d.lufs}">${esc(d.name)} · ${esc(d.take)}</option>`).join("");
+    $("lvGuitarPick").hidden = false;
+  }).catch(() => {});
+  $("lvGuitarPick").onchange = async (e) => {
+    const o = e.target.selectedOptions[0]; if (!o?.value) return;
+    try {
+      const r = await fetch(o.value); if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const clip = new Float32Array(await r.arrayBuffer());
+      store.set("guitar", { name: o.dataset.name, at: Date.now(), lufs: +o.dataset.lufs, clip: b64.enc(clip) });
+      paintGuitar(); api.toast(`Level by reamp will use ${o.dataset.name}`);
+    } catch (err) { api.toast(`Could not load ${o.dataset.name}: ${err.message}`); }
+    e.target.value = "";
+  };
+  $("lvGuitarRec").onclick = async () => {
+    const name = prompt("Name this guitar (for example Strat · bridge HB)", store.get("guitar", null)?.name || "");
+    if (name === null) return;
+    api.toast("Play now for 10 seconds: chords and single notes at your usual strength");
+    try {
+      const take = await http("/reamp?rec=7&seconds=10&tail=0", new Uint8Array(0));
+      const clip = steadyClip(take, 48000, 3);
+      if (!clip) { api.toast("Not enough steady playing came in. Is the guitar plugged into the Helix's guitar input?"); return; }
+      store.set("guitar", { name: name || "Guitar", at: Date.now(), lufs: integratedLufs(clip), clip: b64.enc(clip) });
+      paintGuitar(); api.toast(`Saved 3 s of ${name || "your guitar"} for Level by reamp`);
+    } catch (e) { api.toast(`Recording failed: ${e.message}`); }
+  };
+  // The routing change lives in the edit buffer only. Its original values are kept here until put back, so an
+  // interrupted scan (closed tab, lost Wi-Fi) is undone on the next connect.
+  async function restoreRouting() {
+    const p = store.get("scanRestore", null);
+    if (!p || !S.s || !S.info) return;
+    store.set("scanRestore", null);
+    if (p.setlist !== S.info.setlist || p.slot !== S.info.slot) return;   // another preset was loaded: the edit buffer is gone
+    const orig = Uint8Array.from(atob(p.doc), (c) => c.charCodeAt(0));
+    await S.s.writeCurrent(orig, (x) => sameIo(x, orig));
+    api.toast("Routing restored after an interrupted Level by reamp");
+  }
+  const ioOf = (b) => JSON.stringify(parsePreset(b).slots.filter((x) => x.ioSelect !== undefined).map((x) => [x.number, x.ioSelect]));
+  const sameIo = (a, b) => ioOf(a) === ioOf(b);
+  let scanning = false;
+  async function scan() {
+    const gtr = guitar();
+    if (!gtr) { $("lvGuide").hidden = false; $("lvGuideBtn").setAttribute("aria-expanded", true); api.toast("Record your guitar first (Suggested targets → Record guitar)"); return; }
+    if (!S.info || !S.doc) return;
+    if (!outs().length) { api.toast("No Output block feeds USB 1/2 in this preset"); return; }
+    const used = S.doc.snapshots.map((x, k) => ({ k, name: x.name })).filter((x) => !/^snapshot \d+$/i.test((x.name || "").trim()));
+    const snaps = used.length ? used : [{ k: api.active(), name: snapName(api.active()) }];
+    const io = S.doc.slots.filter((x) => (x.kind === KIND.input && x.ioSelect) || (x.kind === KIND.output && x.ioSelect === 1)).map((x) => [x.number, x.kind === KIND.output]);
+    const preset = `${slotLabel(S.info.slot)} ${S.info.name}`, t0 = Date.now(), rows = [];
+    scanning = true; scanBtn.setAttribute("aria-pressed", "true");
+    let orig = null;
+    const say = (t) => { $("lvScanText").textContent = t; const b = $("busyText"); if (b) b.textContent = t; };
+    // As one app operation: the editor's background poll waits, so the active snapshot can't drift under the scan.
+    // The background poll pauses during an app operation, but it is what keeps the editor session alive: a reamp
+    // takes seconds, so send the keep-alives ourselves while the scan runs.
+    let alive = null;
+    try { await api.op("Level by reamp", async () => { alive = setInterval(() => { S.s?.poll().catch(() => {}); }, 1000); try {
+      // The routing is changed by writing the whole document with the two values edited, and put back by writing
+      // the original: opcode 42 would drop the blocks' snapshot-controlled settings (per-snapshot Output levels).
+      orig = await S.s.readCurrent();
+      store.set("scanRestore", { setlist: S.info.setlist, slot: S.info.slot, doc: b64.enc(orig) });
+      let scanDoc = orig;
+      for (const [n, out] of io) scanDoc = setIoBlob(scanDoc, n, out ? USB12_OUT : USB78_IN);
+      await S.s.writeCurrent(scanDoc, (x) => sameIo(x, scanDoc));
+      for (const [j, sn] of snaps.entries()) {
+        say(`Level by reamp: ${j + 1}/${snaps.length} · ${sn.name}`);
+        const reads = [];
+        await S.s.selectSnapshot(sn.k);
+        for (let r = 0; r < 2; r++) {
+          const y = await http("/reamp?out=7&rec=1&tail=300", gtr.clip);
+          const v = integratedLufs(y.subarray(Math.round(0.05 * 48000)));
+          if (v !== null) reads.push(v);
+        }
+        if (!reads.length) throw new Error(`no signal came back in ${sn.name}: is a block muting it?`);
+        reads.sort((a, b) => a - b);
+        rows.push({ key: `${S.info.setlist}:${S.info.slot}:${sn.k}`, setlist: S.info.setlist, slot: S.info.slot, preset, k: sn.k, snap: sn.name, peak: reads[Math.floor((reads.length - 1) / 2)], at: 0 });
+      }
+    } finally {
+      try { if (orig) { await S.s.writeCurrent(orig, (x) => sameIo(x, orig)); store.set("scanRestore", null); } }
+      catch (e) { api.toast(`Could not put the routing back (${e.message}); it will be restored on the next connect`); }
+    } }); } catch (e) { api.toast(`Level by reamp stopped: ${e.message}`); }
+    finally { clearInterval(alive); scanning = false; scanBtn.setAttribute("aria-pressed", "false"); $("lvScanText").textContent = "Level by reamp"; }
+    if (rows.length) { openAlign(rows, Date.now() - t0); $("lvAlignSum").textContent = `${preset} · ${rows.length} snapshot${rows.length === 1 ? "" : "s"} · measured silently with ${gtr.name} (median of 2 plays each)`; }
+  }
+  scanBtn.onclick = () => { if (!scanning && !rec) scan(); };
+
   $("lvGuideBtn").onclick = () => { const open = $("lvGuide").hidden; $("lvGuide").hidden = !open; $("lvGuideBtn").setAttribute("aria-expanded", open); paintRoles(); drawHist(); };
 
   // ---------- record the set ----------
@@ -396,5 +504,5 @@ export function initLevel(api, bridgeHost) {
   paintTarget(); paintRoles();
   setPaused(true);   // nothing is logged until the meter is started
   // test hook: open the Align sheet with given rows (the browser test has no guitar to record)
-  return { hist, get rec() { return rec; }, setPaused, openAlign, reset: resetChart };
+  return { hist, get rec() { return rec; }, setPaused, openAlign, reset: () => { resetChart(); restoreRouting().catch(() => {}); }, scan };
 }

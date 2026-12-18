@@ -67,6 +67,7 @@ try {
   ok("undo Match", !L2.per && near(L2.v[k], L0.v[k]), JSON.stringify(L2));
 
   await playAt(-16);
+  await page.locator("#lvHist").scrollIntoViewIfNeeded();   // the chart can sit below the window when the inspector is tall
   const box = await page.locator("#lvHist").boundingBox();
   await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2);
   ok("clicking the history offers a calibration", await page.isVisible("#lvCal"), await page.textContent("#lvCalDo"));

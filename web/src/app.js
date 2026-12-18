@@ -83,7 +83,8 @@ function toneOf(d) {
   const snaps = d.snapshots.map((sn, k) => {
     const live = k === d.activeSnapshot;
     const on = d.slots.filter((x) => x.kind === KIND.block && x.model !== null).map((x) => (live ? x.enabled : !!sn.enabled[x.number]));
-    const ctl = [...d.controlled].map(([key, place]) => { const [b, i] = key.split(":").map(Number); return r(live ? d.slots.find((x) => x.number === b)?.values[i] : sn.values.get(place)); });
+    // in key order: the Helix reorders its list of controlled settings whenever a document is written
+    const ctl = [...d.controlled].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([key, place]) => { const [b, i] = key.split(":").map(Number); return r(live ? d.slots.find((x) => x.number === b)?.values[i] : sn.values.get(place)); });
     return [sn.name, on, ctl];
   });
   return JSON.stringify([blocks, values, [...d.controlled.keys()].sort(), snaps, d.slots.filter((x) => x.ioSelect !== undefined).map((x) => x.ioSelect)]);
@@ -898,7 +899,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintTheme
 paintTheme(); paintUndo();
 
 // Test hook for the browser tests (inspects state; changes nothing).
-var level = initLevel({ S, active, valueIn, describe, toast, docChange, inSnapshot, checkBuild }, bridgeHost);
+var level = initLevel({ S, active, valueIn, describe, toast, docChange, inSnapshot, checkBuild, op }, bridgeHost);
 window.__hx = { S, describe, level, reloadDoc: () => reloadDoc(), readStored: (sl, i) => S.s.readStored(sl, i), ready: () => !!S.doc && !S.busy && !sending && !outbox.size };
 connect();
 
