@@ -27,6 +27,9 @@
   pre { margin: 0; max-height: 360px; overflow: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-all; }
   .links { display: flex; gap: 10px; flex-wrap: wrap; }
   .links a { color: inherit; text-decoration: none; }
+  .upd { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; font-size: 13px; color: var(--muted); }
+  .upd label { display: grid; gap: 4px; }
+  .upd input[type=password] { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: 14px var(--body); }
   @media (max-width: 560px) { .legend li { grid-template-columns: 1fr; gap: 2px; } }
 </style>
 </head>
@@ -43,6 +46,7 @@
       <div class="fact"><span>Connected editor</span><b id="client">…</b></div>
       <div class="fact"><span>Version</span><b id="ver">…</b></div>
       <div class="fact"><span>Built</span><b id="built">…</b></div>
+      <div class="fact"><span>Firmware slot</span><b id="slot">…</b></div>
       <div class="fact"><span>Running for</span><b id="up">…</b></div>
       <div class="fact"><span>Free memory</span><b id="heap">…</b></div>
     </div>
@@ -57,6 +61,17 @@
       <li data-led="client"><span><i class="swatch" style="background:#1fbf6a"></i>Green or cyan, steady</span><span>An editor is connected. It flickers white with each message to and from the Helix.</span></li>
       <li><span><i class="swatch fast" style="background:#e2553a"></i>Red, fast blink</span><span>Something failed (lost the Helix, a USB error, a stalled connection). Shown for 3 seconds, then back to normal.</span></li>
     </ul>
+  </section>
+  <section class="card2" id="update">
+    <h2>Update</h2>
+    <p class="hint">Firmware is <b>build/hxbridge_p4.bin</b>, the editor's files <b>build/www.bin</b>; either or both. A new firmware starts on trial and, if its network doesn't come up within 90 seconds, the bridge goes back to the one before by itself.</p>
+    <div class="upd">
+      <label>Firmware <input type="file" id="otaApp" accept=".bin"></label>
+      <label>Editor files <input type="file" id="otaWww" accept=".bin"></label>
+      <label>Password <input type="password" id="otaKey" autocomplete="current-password"></label>
+      <button class="save" id="otaGo">Update</button>
+    </div>
+    <p class="hint" id="otaMsg" role="status"></p>
   </section>
   <section class="card2" id="log">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2>Recent log</h2><button class="btn" id="refresh">Refresh</button></div>
@@ -76,6 +91,7 @@ async function status() {
     $("up").textContent = dur(j.uptime_s);
     $("ver").textContent = j.version || "–";
     $("built").textContent = j.built || "–";
+    $("slot").textContent = j.slot ? `${j.slot}${j.trial ? " (on trial)" : ""}` : "–";
     $("heap").textContent = `${Math.round(j.free_heap / 1024)} KB`;
     const now = j.network === "joining" ? "joining" : !j.helix ? "nohelix" : j.client !== "none" ? "client" : j.network;
     document.querySelectorAll(".legend li").forEach((li) => li.classList.toggle("now", li.dataset.led === now));
@@ -85,6 +101,49 @@ async function log() {
   try { const t = await (await fetch("/log", { cache: "no-store" })).text(); const el = $("logText"); el.textContent = t.replace(/\x1b\[[0-9;]*m/g, "") || "(empty)"; el.scrollTop = el.scrollHeight; } catch {}
 }
 $("refresh").onclick = log;
+
+// ---- update: the bridge wants the SHA-256 of each file; crypto.subtle is missing on plain http, so it is computed here ----
+function sha256(buf) {
+  const K = new Uint32Array([0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+  const H = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const n = buf.byteLength, total = Math.ceil((n + 9) / 64) * 64, m = new Uint8Array(total);
+  m.set(new Uint8Array(buf)); m[n] = 0x80;
+  const dv = new DataView(m.buffer); dv.setUint32(total - 8, Math.floor(n / 0x20000000)); dv.setUint32(total - 4, (n * 8) >>> 0);
+  const w = new Uint32Array(64), r = (x, k) => (x >>> k) | (x << (32 - k));
+  for (let o = 0; o < total; o += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+    for (let i = 16; i < 64; i++) w[i] = (w[i - 16] + (r(w[i - 15], 7) ^ r(w[i - 15], 18) ^ (w[i - 15] >>> 3)) + w[i - 7] + (r(w[i - 2], 17) ^ r(w[i - 2], 19) ^ (w[i - 2] >>> 10))) >>> 0;
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      const t1 = (h + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) >>> 0;
+      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+  }
+  return [...H].map((x) => x.toString(16).padStart(8, "0")).join("");
+}
+async function upload(file, path, key) {
+  const body = await file.arrayBuffer();
+  const res = await fetch(path, { method: "POST", body, headers: { "X-OTA-Key": key, "X-SHA256": sha256(body), "Content-Type": "application/octet-stream" } });
+  const text = (await res.text()).trim();
+  if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
+  return text;
+}
+$("otaGo").onclick = async () => {
+  const app = $("otaApp").files[0], www = $("otaWww").files[0], key = $("otaKey").value, msg = $("otaMsg");
+  if (!app && !www) { msg.textContent = "Pick the firmware, the editor files, or both."; return; }
+  $("otaGo").disabled = true;
+  try {
+    // the editor's files first: the firmware restarts the bridge
+    if (www) { msg.textContent = "Sending the editor's files (about half a minute)…"; msg.textContent = await upload(www, "/ota-www", key); }
+    if (app) { msg.textContent = "Sending the firmware…"; msg.textContent = (await upload(app, "/ota", key)) + " Watch the firmware slot above: it shows \"on trial\" until the new firmware confirms itself."; }
+  } catch (e) { msg.textContent = `Update failed: ${e.message}`; }
+  finally { $("otaGo").disabled = false; }
+};
 status(); log(); setInterval(status, 2000);
 </script>
 </body>

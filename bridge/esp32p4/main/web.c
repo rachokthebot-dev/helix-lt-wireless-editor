@@ -94,8 +94,8 @@ static esp_err_t status_handler(httpd_req_t *req)
     int owner = bridge_owner();
     const esp_app_desc_t *app = esp_app_get_description();  // version = git describe at build time
     snprintf(body, sizeof(body),
-             "{\"audio\":%s,\"version\":\"%s\",\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
-             audio, app->version, app->date, app->time, (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
+             "{\"audio\":%s,\"version\":\"%s\",\"slot\":\"%s\",\"trial\":%s,\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
+             audio, app->version, ota_slot(), ota_on_trial() ? "true" : "false", app->date, app->time, (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
              owner == OWNER_WS ? "web" : owner == OWNER_TCP ? "tcp" : "none", (unsigned)esp_get_free_heap_size());
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -240,10 +240,20 @@ static esp_err_t file_handler(httpd_req_t *req)
     return httpd_resp_send_chunk(req, NULL, 0);
 }
 
-void web_start(void)
+/** Mounts the editor's files at /www (also after ota.c rewrote the partition). */
+bool web_mount_www(void)
 {
     esp_vfs_spiffs_conf_t fs = { .base_path = "/www", .partition_label = "www", .max_files = 4, .format_if_mount_failed = false };
-    if (esp_vfs_spiffs_register(&fs) != ESP_OK) ESP_LOGE(TAG, "www partition not mounted; the editor page is missing");
+    if (esp_vfs_spiffs_register(&fs) == ESP_OK) return true;
+    ESP_LOGE(TAG, "www partition not mounted; the editor page is missing");
+    return false;
+}
+void web_unmount_www(void) { esp_vfs_spiffs_unregister("www"); }
+bool web_up(void) { return s_server != NULL; }
+
+void web_start(void)
+{
+    web_mount_www();
 
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 6144;
@@ -270,6 +280,7 @@ void web_start(void)
     httpd_register_uri_handler(s_server, &statpage);
     httpd_register_uri_handler(s_server, &logu);
     httpd_register_uri_handler(s_server, &stat);
+    ota_register(s_server);
     httpd_register_uri_handler(s_server, &files);
     ESP_LOGI(TAG, "editor at http://helixbridge.local/");
 }

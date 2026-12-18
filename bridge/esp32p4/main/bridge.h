@@ -36,6 +36,16 @@ void web_log_start(void);  // capture the log for /log
 void web_send(const uint8_t *data, size_t len); // one IN transfer to the WebSocket client
 void web_kick(void);
 void web_meter_send(const char *json, size_t len); // one reading to every /meter listener
+bool web_mount_www(void);
+void web_unmount_www(void);
+bool web_up(void);
+
+// ota.c (web.c passes its server to ota_register)
+#include "esp_http_server.h"
+void ota_register(httpd_handle_t server);   // POST /ota, POST /ota-www
+void ota_confirm_start(void);                // a firmware on trial confirms itself once the network is up
+const char *ota_slot(void);                  // the app slot running, "ota_0" or "ota_1"
+bool ota_on_trial(void);                     // running a new firmware that hasn't confirmed itself yet
 
 // USB side (usb_link.c)
 typedef void (*usb_rx_fn)(const uint8_t *data, size_t len); // one IN transfer

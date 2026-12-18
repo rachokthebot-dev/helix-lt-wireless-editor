@@ -24,6 +24,26 @@ Build and flash (ESP-IDF **5.5.6**: 5.5.1 does not support P4 chip revision 3):
     idf.py build
     idf.py -p /dev/cu.usbmodem5C930107511 flash
 
-`main/secrets.h` (gitignored, copy `secrets.example.h`) holds the home network and the
-bridge's own access point. Opening the serial port resets the board; read the log at
+`main/secrets.h` (gitignored, copy `secrets.example.h`) holds the home network, the
+bridge's own access point and `OTA_PASSWORD`.
+
+## Updates over Wi-Fi
+
+The flash holds two firmware slots (`ota_0`, `ota_1`), so a running bridge can take a new
+firmware without the cable. The new firmware starts **on trial**: once its network and web
+server have been up for 10 s it confirms itself; if that hasn't happened within 90 s, or it
+crashes or hangs first, the bootloader goes back to the firmware before. The editor's files
+(`www` partition) have no second copy, but they can always be sent again: the update
+endpoint lives in the firmware.
+
+Flash over USB once to switch an older bridge to this partition table (`idf.py flash` above;
+it erases nothing else, the network settings in NVS stay). After that:
+
+    ../../web/build.sh && idf.py build
+    ./ota.sh                     # editor files, then firmware; or ./ota.sh <host> www|app
+
+or use **Update** on the bridge's status page (`http://helixbridge.local/status.html`).
+Both send the file with `OTA_PASSWORD` and its SHA-256; the bridge receives it whole and
+checks it before writing anything. `/status.json` shows the running `slot` and whether it
+is still on `trial`. Opening the serial port resets the board; read the log at
 `http://<bridge>/log` instead.

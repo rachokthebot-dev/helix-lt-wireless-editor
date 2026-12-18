@@ -174,6 +174,7 @@ void app_main(void)
     xTaskCreate(tx_task, "tx", 4096, NULL, 5, NULL);
     xTaskCreate(tcp_task, "tcp_srv", 4096, NULL, 5, NULL);
     web_start();
+    ota_confirm_start();
     ESP_LOGI(TAG, "ready; free heap %u, largest DMA block %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_DEFAULT),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
 }
