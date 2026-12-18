@@ -52,6 +52,13 @@ export function parsePreset(blob) {
       controlled.set(`${at(a, 5)}:${at(target, 29)}`, place);
     }
   }
+  // Every controller assignment (pedal, footswitch, MIDI, Snapshots): key "block:param" -> controller ordinal.
+  const assigned = new Map(), table4 = at(tone, 4);
+  const sources = table4 instanceof MPMap ? table4.pairs : Array.isArray(table4) ? table4.map((v, i) => [i, v]) : [];
+  for (const [src, list] of sources) {
+    if (!Array.isArray(list)) continue;
+    for (const e of list) { const a = at(e, 1); if (at(a, 1) === 4 && at(at(a, 6), 41) !== true) assigned.set(`${at(a, 5)}:${at(at(a, 6), 29)}`, src); }
+  }
   const snapEntries = at(tone, 10, 10);
   const snapshots = Array.isArray(snapEntries) ? snapEntries.map((s, i) => ({
     index: i,
@@ -66,7 +73,7 @@ export function parsePreset(blob) {
     named: at(s, 14),
   })) : [];
   return {
-    tone, slots, controlled, snapshots,
+    tone, slots, controlled, assigned, snapshots,
     activeSnapshot: at(tone, 10, 6) ?? 0,
     sectionsLength: table instanceof Raw ? table.bytes.length : 0,
   };

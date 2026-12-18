@@ -1,8 +1,8 @@
 // The Level strip (loudness of USB 1/2 against a target), Record preset and aligning its snapshots.
 // Shown only when the bridge has a /meter socket (the ESP32-P4 bridge); the S2 bridge has no audio.
-import { meterSocket, LoudnessHistory, SetRecorder, ROLES, guessRole, plan, GATE, HISTORY, integratedLufs, steadyClip } from "./loudness.js";
+import { meterSocket, LoudnessHistory, SetRecorder, ROLES, guessRole, GATE, HISTORY, integratedLufs, steadyClip } from "./loudness.js";
 import { KIND, parsePreset, setIoBlob } from "./preset.js";
-import { slotLabel } from "./proto.js";
+import { slotLabel, SNAPSHOT_SOURCE } from "./proto.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -55,16 +55,18 @@ const SHEET = `
   <div class="lv-shead"><div><h2 id="lvAlignTitle">Align the snapshots</h2><p class="hint" id="lvAlignSum"></p></div>
     <button class="lv-ib" id="lvAlignClose" type="button" aria-label="Close" title="Close">✕</button></div>
   <div class="lv-refs">
-    <label class="lv-target">Rhythm <input id="lvRefR" type="number" step="0.5"> LUFS</label>
-    <label class="lv-target">Clean <input id="lvOffC" type="number" step="0.5"> LU</label>
-    <label class="lv-target">Solo <input id="lvOffS" type="number" step="0.5"> LU</label>
-    <span class="hint">Roles are guessed from snapshot names. Change any that are wrong.</span>
+    <label for="lvMode">Bring to</label>
+    <select id="lvMode"><option value="roles">Targets by role</option><option value="match">As loud as snapshot…</option><option value="middle">The middle of these readings</option><option value="typed">One level for all</option></select>
+    <span id="lvModeX"></span>
+    <span id="lvOffs">Rhythm <input id="lvRefR" type="number" step="0.5" aria-label="Rhythm target, LUFS"> · Clean <input id="lvOffC" type="number" step="0.5" aria-label="Clean offset, LU"> · Solo <input id="lvOffS" type="number" step="0.5" aria-label="Solo offset, LU"> LU</span>
+    <span class="lv-seg" role="group" aria-label="Show"><button type="button" id="lvShowL" aria-pressed="true">LUFS</button><button type="button" id="lvShowP" aria-pressed="false">Peak</button></span>
   </div>
-  <div class="lv-twrap"><table class="lv-align"><thead><tr><th></th><th>Snapshot</th><th>Role</th><th class="num">Max avg</th><th class="num">Target</th><th class="num">Change</th></tr></thead><tbody id="lvAlignRows"></tbody></table></div>
+  <div class="lv-twrap"><div class="lv-plot" id="lvPlot"></div><p class="lv-notyet" id="lvNotYet"></p></div>
   <div class="lv-histwrap" id="lvAChartWrap" hidden><canvas class="lv-hist lv-achart" id="lvAChart" aria-label="The recording. Click or drag in a snapshot's part of the chart to move its point."></canvas>
     <span class="lv-cue">Click or drag in a snapshot's part to move its point</span></div>
   <div class="lv-sfoot">
-    <span class="hint">The Output levels change on the Helix now; Undo works, and Save keeps them.</span><span class="spacer"></span>
+    <span class="hint lv-sum" id="lvAlignNote"></span>
+    <span class="lv-legend"><span><i class="q"></i>too quiet</span><span><i class="l"></i>too loud</span><span><i class="a"></i>after Apply</span></span>
     <button class="btn" id="lvAlignCancel" type="button">Cancel</button>
     <button class="save" id="lvAlignApply" type="button"></button>
   </div>
@@ -140,7 +142,7 @@ export function initLevel(api, bridgeHost) {
     if (paused) return;
     hist.push(r, w);
     if (rec && w && (w.setlist !== rec.setlist || w.slot !== rec.slot)) { stopRec("Another preset was loaded: recording stopped"); return; }
-    if (rec) { rec.feed(hist.now, hist.full, w); paintRec(); }
+    if (rec) { rec.feed(hist.now, hist.full, w, r.p); paintRec(); }
     if (picked) { picked.i--; if (picked.i < 0) closeCal(); }
     paint();
   }
@@ -360,11 +362,12 @@ export function initLevel(api, bridgeHost) {
     const gtr = guitar();
     if (!gtr) { $("lvGuide").hidden = false; $("lvGuideBtn").setAttribute("aria-expanded", true); api.toast("Record your guitar first (Suggested targets → Record guitar)"); return; }
     if (!S.info || !S.doc) return;
-    if (!outs().length) { api.toast("No Output block feeds USB 1/2 in this preset"); return; }
+    const guard = levelGuard(); if (guard) { api.toast(guard); return; }
     const used = S.doc.snapshots.map((x, k) => ({ k, name: x.name })).filter((x) => !/^snapshot \d+$/i.test((x.name || "").trim()));
     const snaps = used.length ? used : [{ k: api.active(), name: snapName(api.active()) }];
     const io = S.doc.slots.filter((x) => (x.kind === KIND.input && x.ioSelect) || (x.kind === KIND.output && x.ioSelect === 1)).map((x) => [x.number, x.kind === KIND.output]);
     const preset = `${slotLabel(S.info.slot)} ${S.info.name}`, t0 = Date.now(), rows = [];
+    api.toast(`Level by reamp: ${snaps.length} snapshot${snaps.length === 1 ? "" : "s"}, about ${Math.max(1, Math.round(snaps.length * 15 / 60))} min. The speakers stay silent.`);
     scanning = true; scanBtn.setAttribute("aria-pressed", "true");
     let orig = null;
     const say = (t) => { $("lvScanText").textContent = t; const b = $("busyText"); if (b) b.textContent = t; };
@@ -382,23 +385,24 @@ export function initLevel(api, bridgeHost) {
       await S.s.writeCurrent(scanDoc, (x) => sameIo(x, scanDoc));
       for (const [j, sn] of snaps.entries()) {
         say(`Level by reamp: ${j + 1}/${snaps.length} · ${sn.name}`);
-        const reads = [];
+        const reads = []; let pk = -120;
         await S.s.selectSnapshot(sn.k);
         for (let r = 0; r < 2; r++) {
           const y = await http("/reamp?out=7&rec=1&tail=300", gtr.clip);
-          const v = integratedLufs(y.subarray(Math.round(0.05 * 48000)));
+          const z = y.subarray(Math.round(0.05 * 48000)), v = integratedLufs(z);
           if (v !== null) reads.push(v);
+          let m = 0; for (const x of z) m = Math.max(m, Math.abs(x)); pk = Math.max(pk, 20 * Math.log10(m + 1e-9));
         }
         if (!reads.length) throw new Error(`no signal came back in ${sn.name}: is a block muting it?`);
         reads.sort((a, b) => a - b);
-        rows.push({ key: `${S.info.setlist}:${S.info.slot}:${sn.k}`, setlist: S.info.setlist, slot: S.info.slot, preset, k: sn.k, snap: sn.name, peak: reads[Math.floor((reads.length - 1) / 2)], at: 0 });
+        rows.push({ key: `${S.info.setlist}:${S.info.slot}:${sn.k}`, setlist: S.info.setlist, slot: S.info.slot, preset, k: sn.k, snap: sn.name, peak: reads[Math.floor((reads.length - 1) / 2)], pk, at: 0 });
       }
     } finally {
       try { if (orig) { await S.s.writeCurrent(orig, (x) => sameIo(x, orig)); store.set("scanRestore", null); } }
       catch (e) { api.toast(`Could not put the routing back (${e.message}); it will be restored on the next connect`); }
     } }); } catch (e) { api.toast(`Level by reamp stopped: ${e.message}`); }
     finally { clearInterval(alive); scanning = false; scanBtn.setAttribute("aria-pressed", "false"); $("lvScanText").textContent = "Level by reamp"; }
-    if (rows.length) { openAlign(rows, Date.now() - t0); $("lvAlignSum").textContent = `${preset} · ${rows.length} snapshot${rows.length === 1 ? "" : "s"} · measured silently with ${gtr.name} (median of 2 plays each)`; }
+    if (rows.length) openAlign(rows, Date.now() - t0, null, `measured silently with ${gtr.name}`);
   }
   scanBtn.onclick = () => { if (!scanning && !rec) scan(); };
 
@@ -430,76 +434,142 @@ export function initLevel(api, bridgeHost) {
     const rows = r.rows();
     lastTaken = rows; drawHist();
     if (!rows.length) { api.toast(why ? `${why}. Nothing was long enough to use.` : "Nothing recorded: play each snapshot for a few seconds longer than the average window"); return; }
-    openAlign(rows, r.ms, { series: r.series, marks: r.marks, markAt: (i) => r.markAt(i) });
+    openAlign(rows, r.ms, { series: r.series, marks: r.marks, markAt: (i) => r.markAt(i) }, "your playing");
     lastTaken = alignRows;   // moving a point in the sheet moves it on the strip too
   }
 
-  let alignRows = [];
+  // ---------- the Align sheet: a dot per snapshot on one LUFS axis (after HX Edit Unbound's Levels screen) ----------
+  let alignRows = [], mode = "roles", matchK = null, typed = -18, sel = null;
   const offs = () => ({ ref: +$("lvRefR").value || -18, clean: +$("lvOffC").value || 0, solo: +$("lvOffS").value || 0 });
   const roleTarget = (role) => { const t = offs(); return t.ref + (role === "clean" ? t.clean : role === "solo" ? t.solo : 0); };
+  const live = (r) => r.on && r.role !== "skip";
+  function targetOf(r) {
+    if (mode === "match") return (alignRows.find((x) => x.k === matchK) || r).peak;
+    if (mode === "middle") { const vs = alignRows.filter(live).map((x) => x.peak).sort((a, b) => a - b); return vs.length ? vs[Math.floor(vs.length / 2)] : r.peak; }
+    if (mode === "typed") return typed;
+    return roleTarget(r.role);
+  }
+  // the change, held at ±12 dB and wherever the snapshot's sample peak would pass −1 dBFS
+  function change(r) {
+    let d = targetOf(r) - r.peak, why = "";
+    if (d > 12) { d = 12; why = "held at +12 dB"; }
+    if (d < -12) { d = -12; why = "held at −12 dB"; }
+    if (typeof r.pk === "number" && r.pk + d > -1) { d = Math.min(d, -1 - r.pk); why = "held: peak would pass −1 dBFS"; }
+    return { d, why };
+  }
+  const lastKey = (r) => `last:${r.setlist}:${r.slot}`;
   // the recording's chart in the sheet: click or drag in a snapshot's part to move its point
   let recData = null;
   const ac = $("lvAChart");
   const alignX = (W, i) => (recData.series.length > 1 ? (i / (recData.series.length - 1)) * W : 0);
   function drawAlignChart() {
     if (!recData) return;
-    drawChart(ac, { vals: recData.series, marks: recData.marks, xOf: alignX, ago: false, points: alignRows.map((r) => ({ i: r.at, v: r.peak, dim: !r.on || r.role === "skip" })) });
+    drawChart(ac, { vals: recData.series, marks: recData.marks, xOf: alignX, ago: false, points: alignRows.map((r) => ({ i: r.at, v: r.peak, dim: !live(r) })) });
   }
   function movePoint(e) {
     const rc = ac.getBoundingClientRect(), n = recData.series.length;
     const i = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - rc.left) / rc.width) * (n - 1))));
     const m = recData.markAt(i), row = m && alignRows.find((r) => r.key === m.key), v = recData.series[i];
     if (!row || v == null || !(v > GATE)) return;
-    row.peak = v; row.at = i;
+    row.peak = v; row.at = i; sel = row.k;
     paintAlign(); drawHist();
   }
   ac.addEventListener("pointerdown", (e) => { if (!recData) return; ac.setPointerCapture(e.pointerId); movePoint(e); });
   ac.addEventListener("pointermove", (e) => { if (recData && ac.hasPointerCapture(e.pointerId)) movePoint(e); });
   addEventListener("resize", drawAlignChart);
 
-  function openAlign(rows, ms, data = null) {
-    recData = data;
+  function openAlign(rows, ms, data = null, how = "playing") {
+    recData = data; mode = $("lvMode").value = "roles"; sel = null;
     $("lvAChartWrap").hidden = !data;
-    alignRows = rows.map((x) => ({ ...x, role: guessRole(x.snap), on: true }));
-    const s = Math.round(ms / 1000);
-    $("lvAlignSum").textContent = `${rows[0].preset} · ${rows.length} snapshot${rows.length === 1 ? "" : "s"} · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} recorded · highest moving average per snapshot, 1 s before each switch left out`;
-    $("lvAlignApply").disabled = false;
+    alignRows = rows.map((x) => ({ pk: null, ...x, role: guessRole(x.snap), on: true }));
+    matchK = alignRows[0]?.k ?? null; alignRows.how = how;
+    const s = Math.round(ms / 1000), last = store.get(lastKey(alignRows[0]), null);
+    $("lvAlignTitle").innerHTML = `<small>${esc(rows[0].preset.split(" ")[0])}</small> ${esc(rows[0].preset.split(" ").slice(1).join(" "))}`;
+    $("lvAlignSum").textContent = `${data ? `Recorded ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} · ` : ""}${rows.length} snapshot${rows.length === 1 ? "" : "s"} · ${how}`
+      + (last ? ` · last leveled ${new Date(last.at).toLocaleDateString()} with ${last.how}` : "");
     scrim.hidden = false; paintAlign();
   }
   function paintAlign() {
-    let html = "", last = "";
-    for (const [j, r] of alignRows.entries()) {
-      const pk = `${r.setlist}:${r.slot}`;
-      if (pk !== last) { const [lbl, ...nm] = r.preset.split(" "); html += `<tr class="pre"><td colspan="6"><small>${esc(lbl)}</small>${esc(nm.join(" "))}</td></tr>`; last = pk; }
-      const skip = r.role === "skip" || !r.on, t = roleTarget(r.role), d = t - r.peak;
-      const chg = skip ? `<span class="hint">unchanged</span>` : `<b class="lv-chg ${Math.abs(d) < 0.3 ? "same" : d > 0 ? "up" : "down"}">${Math.abs(d) < 0.3 ? "±0" : sgn(d)} dB</b>`;
-      html += `<tr class="${skip ? "off" : ""}"><td><input type="checkbox" data-j="${j}" class="lv-inc" ${r.on ? "checked" : ""} aria-label="Include ${esc(r.snap)}"></td>
-        <td>${r.k + 1} · ${esc(r.snap)}</td>
-        <td><select data-j="${j}" class="lv-rsel" aria-label="Role of ${esc(r.snap)}">${["clean", "rhythm", "solo", "skip"].map((o) => `<option value="${o}" ${o === r.role ? "selected" : ""}>${o[0].toUpperCase() + o.slice(1)}</option>`).join("")}</select></td>
-        <td class="num">${r.peak.toFixed(1)}</td><td class="num">${skip ? "–" : t.toFixed(1)}</td><td class="num">${chg}</td></tr>`;
+    $("lvOffs").hidden = mode !== "roles";
+    $("lvModeX").innerHTML = mode === "match" ? `<select id="lvMatchK" aria-label="Snapshot to match">${alignRows.map((r) => `<option value="${r.k}" ${r.k === matchK ? "selected" : ""}>${r.k + 1} ${esc(r.snap)} (${r.peak.toFixed(1)})</option>`).join("")}</select>`
+      : mode === "typed" ? `<input id="lvTyped" type="number" step="0.5" value="${typed}" aria-label="Level, LUFS"> LUFS` : "";
+    if ($("lvMatchK")) $("lvMatchK").onchange = (e) => { matchK = +e.target.value; paintAlign(); };
+    if ($("lvTyped")) $("lvTyped").onchange = (e) => { typed = Number.isFinite(+e.target.value) ? +e.target.value : -18; paintAlign(); };
+    // snapshots with the same role and target that measure within 0.3 LU are one sound
+    const groups = [];
+    for (const r of alignRows) {
+      const g = groups.find((g) => g[0].role === r.role && live(g[0]) === live(r) && Math.abs(g[0].peak - r.peak) < 0.3 && Math.abs(targetOf(g[0]) - targetOf(r)) < 0.01);
+      g ? g.push(r) : groups.push([r]);
     }
-    $("lvAlignRows").innerHTML = html;
-    document.querySelectorAll(".lv-inc").forEach((c) => c.onchange = () => { alignRows[+c.dataset.j].on = c.checked; paintAlign(); });
-    document.querySelectorAll(".lv-rsel").forEach((c) => c.onchange = () => { alignRows[+c.dataset.j].role = c.value; paintAlign(); });
-    const pl = plan(alignRows, offs()), n = pl.reduce((a, p) => a + p.snaps.length, 0);
-    $("lvAlignApply").textContent = `Apply to ${n} snapshot${n === 1 ? "" : "s"}`;
+    const vals = alignRows.flatMap((r) => [r.peak, targetOf(r), r.peak + change(r).d]);
+    const lo = Math.floor((Math.min(...vals) - 2) / 4) * 4, hi = Math.max(lo + 12, Math.ceil((Math.max(...vals) + 2) / 4) * 4);
+    const X = (v) => ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * 100, ticks = [];
+    for (let t = lo; t <= hi; t += 4) ticks.push(t);
+    const showPeak = $("lvShowP").getAttribute("aria-pressed") === "true";
+    let html = `<div class="lv-axis"><span class="h">Snapshot</span><span class="h">Role</span><div class="scale wide">${ticks.map((t) => `<span style="left:${X(t)}%">${t}</span>`).join("")}</div><span class="h r wide">${showPeak ? "Peak" : "LUFS"}</span><span class="h r">Output level</span></div>`;
+    let n = 0;
+    for (const g of groups) {
+      const r = g[0], on = live(r), t = targetOf(r), { d, why } = change(r);
+      const cls = !on || Math.abs(d) < 0.3 ? "t" : d > 0 ? "q" : "l";
+      if (on && Math.abs(d) >= 0.3) n += g.length;
+      const name = g.length > 1 ? `<b>${g.map((x) => x.k + 1).join(", ")}</b><span>${g.map((x) => esc(x.snap)).join(", ")}</span><em>sound alike</em>` : `<b>${r.k + 1}</b><span>${esc(r.snap)}</span>`;
+      const a = X(r.peak), b = X(r.peak + d), now = outLevel(r.k);
+      const chg = !on ? `<span class="on">unchanged</span>` : Math.abs(d) < 0.3 ? `<span class="on">on target</span>`
+        : `<b class="${d > 0 ? "up" : "down"}">${sgn(d)} dB</b>${typeof now === "number" ? `<small>→ ${sgn(now + d)}</small>` : ""}`;
+      html += `<div class="lv-prow ${on ? "" : "off"} ${g.some((x) => x.k === sel) ? "sel" : ""}" data-k="${r.k}">
+        <div class="name">${name}</div>
+        <div class="lv-prole"><select data-k="${r.k}" aria-label="Role of ${esc(r.snap)}">${["clean", "rhythm", "solo", "skip"].map((o) => `<option value="${o}" ${o === r.role ? "selected" : ""}>${o === "skip" ? "Leave alone" : o[0].toUpperCase() + o.slice(1)}</option>`).join("")}</select></div>
+        <div class="lv-ptrack ${cls}">${ticks.map((v) => `<i class="lv-pg" style="left:${X(v)}%"></i>`).join("")}<i class="lv-pr"></i>
+          ${on ? `<i class="lv-pt" style="left:${X(t)}%" title="Target ${t.toFixed(1)} LUFS"></i><i class="lv-pl" style="left:${Math.min(a, b)}%;width:${Math.abs(b - a)}%"></i><i class="lv-pd after" style="left:${b}%" title="After Apply ${(r.peak + d).toFixed(1)} LUFS"></i>` : ""}
+          <i class="lv-pd now" style="left:${a}%" title="Measured ${r.peak.toFixed(1)} LUFS"></i></div>
+        <div class="num wide">${showPeak ? (typeof r.pk === "number" ? r.pk.toFixed(1) : "–") : r.peak.toFixed(1)}</div>
+        <div class="chg">${chg}${why && on ? `<span class="held">${why}</span>` : ""}</div></div>`;
+    }
+    $("lvPlot").innerHTML = html;
+    $("lvPlot").querySelectorAll("select[data-k]").forEach((el) => el.onchange = () => {
+      const g = groups.find((g) => g[0].k === +el.dataset.k); g.forEach((r) => (r.role = el.value)); paintAlign();
+    });
+    $("lvPlot").querySelectorAll(".lv-prow").forEach((el) => el.onmouseenter = () => { sel = +el.dataset.k; drawAlignChart(); });
+    const same = S.info && alignRows[0] && alignRows[0].setlist === S.info.setlist && alignRows[0].slot === S.info.slot;
+    const seen = new Set(alignRows.map((r) => r.k));
+    const missing = same && S.doc ? S.doc.snapshots.map((x, k) => (seen.has(k) || /^snapshot \d+$/i.test((x.name || "").trim()) ? null : `${k + 1} ${esc(x.name)}`)).filter(Boolean) : [];
+    $("lvNotYet").innerHTML = missing.length ? `Not measured: <b>${missing.join(", ")}</b>. Their Output levels stay as they are.` : "";
+    $("lvAlignNote").textContent = `${groups.length} different sound${groups.length === 1 ? "" : "s"} in ${alignRows.length} snapshot${alignRows.length === 1 ? "" : "s"}. Nothing changes on the Helix until you Apply; Undo puts it back.`;
+    $("lvAlignApply").textContent = n ? `Apply ${n} change${n === 1 ? "" : "s"}` : "Nothing to change";
     $("lvAlignApply").disabled = !n;
     drawAlignChart();
   }
+  $("lvMode").onchange = (e) => { mode = e.target.value; paintAlign(); };
+  [["lvShowL", "lvShowP"], ["lvShowP", "lvShowL"]].forEach(([on, off]) => $(on).onclick = () => { $(on).setAttribute("aria-pressed", "true"); $(off).setAttribute("aria-pressed", "false"); paintAlign(); });
   [["lvRefR", "ref"], ["lvOffC", "offC"], ["lvOffS", "offS"]].forEach(([id, k]) => $(id).addEventListener("input", () => { store.set(k, +$(id).value); paintAlign(); }));
   $("lvAlignClose").onclick = $("lvAlignCancel").onclick = () => { scrim.hidden = true; };
   $("lvAlignApply").onclick = async () => {
-    const [p] = plan(alignRows, offs());
-    if (!p) return;
-    if (!S.info || p.setlist !== S.info.setlist || p.slot !== S.info.slot) { api.toast(`Load ${p.preset} to apply this recording`); return; }
+    const r0 = alignRows[0];
+    // check setlist, slot and name before changing anything
+    if (!S.info || r0.setlist !== S.info.setlist || r0.slot !== S.info.slot || r0.preset !== `${slotLabel(S.info.slot)} ${S.info.name}`) { api.toast(`Load ${r0.preset} to apply this`); return; }
+    const why = levelGuard(); if (why) { api.toast(why); return; }
+    const snaps = alignRows.filter(live).map((r) => ({ k: r.k, d: change(r).d })).filter((c) => Math.abs(c.d) >= 0.3);
+    if (!snaps.length) return;
     // the same change everywhere keeps the preset's own balance: move the global level
-    const same = p.snaps.every((c) => Math.abs(c.d - p.snaps[0].d) < 0.05);
+    const all = snaps.length === alignRows.length && snaps.every((c) => Math.abs(c.d - snaps[0].d) < 0.05);
     scrim.hidden = true;
     try {
-      await api.docChange("Output levels from the recording", () => shiftLevels(p.snaps, same ? p.snaps[0].d : undefined));
-      api.toast(`Output levels set for ${p.snaps.length} snapshot${p.snaps.length === 1 ? "" : "s"}. Save to keep them.`);
+      await api.docChange("Output levels", () => shiftLevels(snaps, all ? snaps[0].d : undefined));
+      store.set(lastKey(r0), { at: Date.now(), how: alignRows.how });
+      api.toast(`Output levels set for ${snaps.length} snapshot${snaps.length === 1 ? "" : "s"}. Save to keep them.`);
     } catch {}
   };
+  // Presets where leveling by the Output block would be wrong or would not stick.
+  function levelGuard() {
+    const o = outs();
+    if (!o.length) return "No Output block feeds USB 1/2 in this preset";
+    // several outputs (both DSPs to Multi) are fine: they all move by the same amount
+    for (const x of o) {
+      const g = gainP(x), src = g && S.doc.assigned?.get(`${x.number}:${g.index}`);
+      if (src !== undefined && src !== SNAPSHOT_SOURCE) return "This preset's Output level is on a pedal, footswitch or MIDI controller: leveling would fight it";
+    }
+    return null;
+  }
 
   paintTarget(); paintRoles();
   setPaused(true);   // nothing is logged until the meter is started

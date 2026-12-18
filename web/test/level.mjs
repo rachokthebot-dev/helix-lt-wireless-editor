@@ -80,14 +80,17 @@ try {
 
   // ---- Align the snapshots of the loaded preset from a recording ----
   const series = Array.from({ length: 300 }, (_, i) => (i < 150 ? -21 : -20));
-  await ev(({ series, k0, k1 }) => window.__hx.level.openAlign([
-    { key: `0:0:${k0}`, setlist: 0, slot: 0, preset: "01A TEST", k: k0, snap: "Rhythm A", peak: -21, n: 30, at: 100 },
-    { key: `0:0:${k1}`, setlist: 0, slot: 0, preset: "01A TEST", k: k1, snap: "Rhythm B", peak: -20, n: 30, at: 250 },
-  ], 30000, { series, marks: [{ key: `0:0:${k0}`, i: 0, preset: "01A TEST", k: k0, snap: "Rhythm A" }, { key: `0:0:${k1}`, i: 150, preset: "01A TEST", k: k1, snap: "Rhythm B" }],
-    markAt: (i) => (i < 150 ? { key: `0:0:${k0}` } : { key: `0:0:${k1}` }) }), { series, k0: k, k1: other });
+  // the rows name the loaded preset: Apply checks setlist, slot and name
+  await ev(({ series, k0, k1 }) => { const { S } = window.__hx, P = `${S.info.slot === 0 ? "01A" : "?"} ${S.info.name}`;
+    return window.__hx.level.openAlign([
+    { key: `0:0:${k0}`, setlist: 0, slot: 0, preset: P, k: k0, snap: "Rhythm A", peak: -21, n: 30, at: 100 },
+    { key: `0:0:${k1}`, setlist: 0, slot: 0, preset: P, k: k1, snap: "Rhythm B", peak: -20, n: 30, at: 250 },
+  ], 30000, { series, marks: [{ key: `0:0:${k0}`, i: 0, preset: P, k: k0, snap: "Rhythm A" }, { key: `0:0:${k1}`, i: 150, preset: P, k: k1, snap: "Rhythm B" }],
+    markAt: (i) => (i < 150 ? { key: `0:0:${k0}` } : { key: `0:0:${k1}` }) }); }, { series, k0: k, k1: other });
   await page.fill("#lvRefR", "-18"); await page.dispatchEvent("#lvRefR", "input");
   ok("the sheet shows the recording's chart", await page.isVisible("#lvAChart"));
-  ok("2 snapshots to apply", (await page.textContent("#lvAlignApply")) === "Apply to 2 snapshots", await page.textContent("#lvAlignApply"));
+  ok("2 snapshots to apply", (await page.textContent("#lvAlignApply")) === "Apply 2 changes", await page.textContent("#lvAlignApply"));
+  ok("the plot shows a dot per snapshot", (await page.locator("#lvPlot .lv-pd.now").count()) === 2);
   await page.click("#lvAlignApply");
   await page.waitForSelector("#lvScrim", { state: "hidden" }); await settle();
   const A = await levels();

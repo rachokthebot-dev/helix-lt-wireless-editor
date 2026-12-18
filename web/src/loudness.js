@@ -70,19 +70,20 @@ export class LoudnessHistory {
 export const GUARD = 10;          // 1 s of 100 ms readings
 export class SetRecorder {
   constructor() { this.t0 = Date.now(); this.log = new Map(); this.series = []; this.marks = []; this.pending = []; this.key = null; }
-  /** v: the moving average; full: its window is full; where: what is playing. */
-  feed(v, full, where) {
+  /** v: the moving average; full: its window is full; where: what is playing; p: the reading's sample peak, dBFS. */
+  feed(v, full, where, p = null) {
     if (!where) return;
     const i = this.series.length;
     this.series.push(v);
     if (where.key !== this.key) { this.key = where.key; this.pending = []; this.marks.push({ ...where, i }); }
-    this.pending.push({ v, full, where, i });
+    this.pending.push({ v, full, where, i, p });
     while (this.pending.length > GUARD) this.take(this.pending.shift());
   }
-  take({ v, full, where, i }) {
+  take({ v, full, where, i, p }) {
     if (!full || !(v > GATE)) return;
-    const e = this.log.get(where.key) || { ...where, peak: -99, n: 0, at: -1 };
+    const e = this.log.get(where.key) || { ...where, peak: -99, n: 0, at: -1, pk: null };
     if (v > e.peak) { e.peak = v; e.at = i; }
+    if (typeof p === "number" && (e.pk === null || p > e.pk)) e.pk = p;   // the snapshot's sample peak, for the -1 dBFS hold
     e.n++;
     this.log.set(where.key, e);
   }

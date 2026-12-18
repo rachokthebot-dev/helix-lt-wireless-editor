@@ -30,7 +30,7 @@ try {
   const t0 = Date.now();
   await page.evaluate(() => window.__hx.level.scan());
   await page.waitForSelector("#lvScrim:not([hidden])", { timeout: 300000 });
-  const rows = await page.$$eval("#lvAlignRows tr:not(.pre)", (trs) => trs.map((tr) => [...tr.querySelectorAll("td")].slice(1).map((td) => td.textContent.trim() || td.querySelector("select")?.value)));
+  const rows = await page.$$eval("#lvPlot .lv-prow", (rs) => rs.map((r) => [r.querySelector(".name").textContent.trim(), r.querySelector("select").value, r.querySelector(".num").textContent.trim(), r.querySelector(".chg").textContent.trim()]));
   console.log(await page.textContent("#lvAlignSum")); rows.forEach((r) => console.log("   ", r.join(" | ")));
   ok("Align sheet lists the scanned snapshots", rows.length > 0, `${rows.length} rows in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   ok("every snapshot measured above -60 LUFS", rows.every((r) => +r[2] > -60));
