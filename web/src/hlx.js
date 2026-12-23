@@ -312,7 +312,7 @@ export async function applyHlx(s, setlist, slot, plan, { progress = () => {}, re
     const label = `${C().models[b.model]?.[0] ?? b.model} (slot ${b.slot})`;
     await step(`${label} model`, () => s.setModel(b.slot, b.model, b.cab));
     await setValues(b.slot, b.model, b.node, label);
-    if (b.cabNode && b.cab !== b.model) warn.push(`${label}: the paired cab's own settings stay at their defaults`);
+    if (b.cabNode && b.cab !== b.model && Object.keys(b.cabNode).some((k) => !k.startsWith("@"))) warn.push(`${label}: the paired cab's own settings stay at their defaults`);
     tick(`Placing ${label}`);
   }
   for (const x of plan.io) {

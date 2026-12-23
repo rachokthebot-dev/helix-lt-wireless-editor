@@ -14,5 +14,7 @@ if [ -d "$DI_DIR" ]; then
   python3 tools/di-clips.py "$DI_DIR" dist
   for f in dist/di*.f32 dist/di.json; do [ -f "$f" ] && gzip -9 -n "$f"; done
 fi
+# this network's settings (personal, not committed): {"shreddy": ["http://<your Mac>.local:8080"]}
+[ -f local.json ] && gzip -9 -n -c local.json > dist/local.json.gz
 date +%s > dist/build.txt   # the page reloads itself when this changes (app.js checkBuild)
 du -ch dist/* | tail -1

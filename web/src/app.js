@@ -664,6 +664,7 @@ function presetMenu(i, x, y) {
     "-",
     { label: "Export…", disabled: empty, run: () => exportPreset(i) },
     { label: "Import a preset here…", run: () => pickFile("preset", i) },
+    { label: "Load a song from Shreddy here…", run: () => pickSong(i) },
     { label: "Delete", key: "⌫", danger: true, disabled: empty, run: () => deletePreset(i) },
   ], x, y);
 }
@@ -835,7 +836,7 @@ function showWarnings(title, warn) {
 }
 async function importHlx(data, target) {
   const firstEmpty = S.names.indexOf(EMPTY), slot = target ?? (firstEmpty >= 0 ? firstEmpty : S.info.slot);
-  const name = await promptDialog(`Import into ${slotLabel(slot)}`, `Preset name${S.names[slot] !== EMPTY ? ` (replaces ${S.names[slot]})` : ""}. An HX Edit preset is rebuilt on the Helix one change at a time; it takes about 15 seconds.`, String(data?.meta?.name ?? "Imported").slice(0, 16), 16);
+  const name = await promptDialog(`Import into ${slotLabel(slot)}`, `Preset name${S.names[slot] !== EMPTY ? ` (replaces ${S.names[slot]})` : ""}. The preset is rebuilt on the Helix one change at a time; it takes about 15 seconds.`, String(data?.meta?.name ?? "Imported").slice(0, 16), 16);
   if (!name) return;
   data.meta = { ...(data.meta ?? {}), name };
   const sl = S.setlist, prevDoc = await op("Reading the slot", () => S.s.readStored(sl, slot)), prevName = S.names[slot];
@@ -844,6 +845,31 @@ async function importHlx(data, target) {
     async () => { await rebuildInto(sl, slot, data); await afterRebuild(sl, slot, name); });
   toast(`Imported ${name} into ${slotLabel(slot)}`);
   showWarnings(`Imported ${name}`, warn);
+}
+/* Song presets made by Shreddy's Tone match (github.com/rachokthebot-dev/guitar-practice-apps), loaded like an .hlx file.
+ * Its address comes from local.json in the build ({"shreddy": ["http://…"]}), or is asked for once. */
+const fetchJson = async (url, ms = 6000) => { const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(ms) }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); };
+async function findShreddy() {
+  let saved = null; try { saved = localStorage.getItem("hx-shreddy"); } catch {}
+  const built = await fetchJson("local.json").then((j) => [j.shreddy ?? []].flat(), () => []);
+  const tried = [...new Set([saved, ...built].filter(Boolean))];
+  for (;;) {
+    for (const base of tried.splice(0)) try { const songs = await fetchJson(`${base}/shreddy/api/tone-presets`); try { localStorage.setItem("hx-shreddy", base); } catch {} return { base, songs }; } catch {}
+    const typed = await promptDialog("Shreddy isn't answering", "Check that your Mac is on and Shreddy is running, or enter its address", saved ?? built[0] ?? "http://", 80);
+    if (!typed) return null;
+    tried.push(typed.replace(/\/+$/, "").replace(/\/shreddy$/, ""));
+  }
+}
+async function pickSong(target) {
+  const found = await findShreddy();
+  if (!found) return;
+  if (!found.songs.length) return dialog("No songs yet", `<p class="hint">Record a part in Shreddy and tap Make the preset. The song then shows up here.</p>`, "OK", { cancel: false });
+  const rows = found.songs.map((s, i) => `<label class="song"><input type="radio" name="song" value="${i}" ${i ? "" : "checked"}><span><b>${esc(s.title)}</b><small>${esc(s.amps.map((a) => `${a.snapshot}: ${a.amp}${a.estimated ? " (estimate)" : ""}`).join(" · "))}</small></span></label>`).join("");
+  if (!(await dialog("Load a song from Shreddy", `<div class="songs" role="radiogroup" aria-label="Song">${rows}</div>`, "Next"))) return;
+  const song = found.songs[+document.querySelector("input[name=song]:checked").value];
+  let file;
+  try { file = await fetchJson(`${found.base}/shreddy/api/tone-presets/${encodeURIComponent(song.id)}`); } catch (e) { return toast(`Couldn't load ${song.title}: ${e.message}`); }
+  return importHlx(file.data, target);
 }
 async function importHls(file) {
   const inner = await fromHls(file), sl = S.setlist, slName = S.setlists.find((x) => x.index === sl)?.name;
@@ -875,7 +901,7 @@ document.addEventListener("click", (e) => { if (!fileMenu.contains(e.target)) { 
 fileMenu.querySelectorAll("button").forEach((b) => b.onclick = () => {
   fileMenu.hidden = true;
   ({ "exp-setlist": exportSetlist, "exp-preset": () => exportPreset(S.info.setlist === S.setlist ? S.info.slot : 0), "exp-snap": () => exportSnapshot(active()),
-     "imp-setlist": () => pickFile("setlist"), "imp-preset": () => pickFile("preset"), "imp-snap": () => pickFile("snap", active()) })[b.dataset.act]();
+     "imp-setlist": () => pickFile("setlist"), "imp-preset": () => pickFile("preset"), "shreddy": () => pickSong(), "imp-snap": () => pickFile("snap", active()) })[b.dataset.act]();
 });
 
 /* ---------------- menus, dialogs, toast, theme ---------------- */

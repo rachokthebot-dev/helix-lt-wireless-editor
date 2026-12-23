@@ -11,6 +11,7 @@ bridge/esp32s2/sdkconfig
 bridge/esp32s2/managed_components/
 web/node_modules/
 web/dist/
+web/local.json
 # generated from Line 6's files (App/HXAssets) by web/tools/gen-catalog.py; not ours to publish
 web/src/catalog.json
 # a dump of the user's own preset
