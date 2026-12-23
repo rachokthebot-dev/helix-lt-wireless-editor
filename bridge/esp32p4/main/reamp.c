@@ -5,7 +5,12 @@
 //           rec=N     capture channel to record, 1-based: 1 = USB 1 (the Helix's output), 7 = the DI (default 1)
 //           tail=MS   keep recording this long after the body ends (default 1000; reverb and delay tails)
 //           seconds=S record length when the body is empty (default 15)
-//   reply:  mono 48 kHz float32 little-endian, the recorded channel. 409 if busy, 503 without Helix audio.
+//           fmt=16    body and reply are int16 instead of float32: half the transfer
+//           keep=1    remember the body, so later requests can play it again
+//           reuse=1   play the remembered body (send none); 410 if there isn't one, for example after a restart
+//   reply:  mono 48 kHz float32 (or int16) little-endian, the recorded channel. 409 if busy, 503 without Helix audio.
+//   /status.json says "reamp":2 when fmt, keep and reuse are supported.
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
@@ -33,27 +38,37 @@ static esp_err_t fail(httpd_req_t *req, const char *status, const char *msg)
     return httpd_resp_sendstr(req, msg);
 }
 
+static float *s_kept; static size_t s_kept_n;   // the clip from keep=1; only touched while s_busy is held
+
 static esp_err_t reamp_work(httpd_req_t *req)
 {
     int out = qint(req, "out", 3), rec = qint(req, "rec", 1), tail = qint(req, "tail", 1000), secs = qint(req, "seconds", 15);
+    bool pcm16 = qint(req, "fmt", 32) == 16, keep = qint(req, "keep", 0), reuse = qint(req, "reuse", 0);
     if (out < 1 || out > 7 || !(out & 1) || rec < 1 || rec > 8 || tail < 0 || tail > 10000 || secs < 1 || secs > MAX_SECONDS)
         return fail(req, "400 Bad Request", "out must be 1, 3, 5 or 7; rec 1-8; tail 0-10000 ms; seconds 1-60\n");
-    size_t len = req->content_len;
-    if (len % 4 || len > (size_t)MAX_SECONDS * RATE * 4) return fail(req, "400 Bad Request", "body must be float32 samples, at most 60 s\n");
-    size_t play_n = len / 4, rec_n = play_n ? play_n + (size_t)tail * RATE / 1000 : (size_t)secs * RATE;
-    float *play = play_n ? heap_caps_malloc(len, MALLOC_CAP_SPIRAM) : NULL;
+    size_t len = req->content_len, width = pcm16 ? 2 : 4;
+    if (len % width || len > (size_t)MAX_SECONDS * RATE * width || (reuse && len)) return fail(req, "400 Bad Request", "body must be whole samples, at most 60 s, and empty with reuse\n");
+    if (reuse && !s_kept) return fail(req, "410 Gone", "no clip kept: send it again\n");
+    size_t play_n = reuse ? s_kept_n : len / width, rec_n = play_n ? play_n + (size_t)tail * RATE / 1000 : (size_t)secs * RATE;
+    if (keep && !reuse) { free(s_kept); s_kept = NULL; s_kept_n = 0; }   // make room first
+    float *play = reuse ? s_kept : play_n ? heap_caps_malloc(play_n * 4, MALLOC_CAP_SPIRAM) : NULL;
     float *recb = heap_caps_malloc(rec_n * 4, MALLOC_CAP_SPIRAM);
-    if ((play_n && !play) || !recb) { free(play); free(recb); return fail(req, "507 Insufficient Storage", "out of memory\n"); }
+    #define DROP_PLAY() do { if (play != s_kept) free(play); } while (0)
+    if ((play_n && !play) || !recb) { DROP_PLAY(); free(recb); return fail(req, "507 Insufficient Storage", "out of memory\n"); }
+    // int16 arrives in the back half of the buffer and is widened from the front: sample i is read before it is overwritten
+    char *in = (char *)play + (play_n * 4 - len);
     for (size_t off = 0, timeouts = 0; off < len;) {
-        int r = httpd_req_recv(req, (char *)play + off, len - off > 16384 ? 16384 : len - off);
+        int r = httpd_req_recv(req, in + off, len - off > 16384 ? 16384 : len - off);
         if (r == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < 10) continue;
-        if (r <= 0) { free(play); free(recb); return fail(req, "408 Request Timeout", "upload failed\n"); }
+        if (r <= 0) { DROP_PLAY(); free(recb); return fail(req, "408 Request Timeout", "upload failed\n"); }
         timeouts = 0; off += r;
     }
+    if (pcm16 && !reuse) for (size_t i = 0; i < play_n; i++) { int16_t v; memcpy(&v, in + i * 2, 2); play[i] = (float)v * (1.0f / 32768.0f); }
+    if (keep && !reuse && play) { s_kept = play; s_kept_n = play_n; }
     int err;
     ESP_LOGI(TAG, "playing %u samples into USB %d/%d, recording USB %d for %u samples", (unsigned)play_n, out, out + 1, rec, (unsigned)rec_n);
     size_t got = usb_link_reamp(play, play_n, out - 1, recb, rec_n, rec - 1, &err);
-    free(play);
+    DROP_PLAY();
     if (err == 1 || err == 2) {
         free(recb);
         return fail(req, err == 1 ? "503 Service Unavailable" : "409 Conflict", err == 1 ? "no audio stream from the Helix\n" : "another reamp is running\n");
@@ -62,7 +77,12 @@ static esp_err_t reamp_work(httpd_req_t *req)
     httpd_resp_set_type(req, "application/octet-stream");
     char n[16]; snprintf(n, sizeof(n), "%u", (unsigned)got);
     httpd_resp_set_hdr(req, "X-Samples", n);
-    const char *p = (const char *)recb; size_t left = got * 4;
+    if (pcm16) for (size_t i = 0; i < got; i++) {   // narrowed in place, front to back
+        float x = recb[i] * 32768.0f;
+        int16_t v = x >= 32767.0f ? 32767 : x <= -32768.0f ? -32768 : (int16_t)lrintf(x);
+        memcpy((char *)recb + i * 2, &v, 2);
+    }
+    const char *p = (const char *)recb; size_t left = got * width;
     esp_err_t e = ESP_OK;
     while (left && e == ESP_OK) { size_t k = left > 16384 ? 16384 : left; e = httpd_resp_send_chunk(req, p, k); p += k; left -= k; }
     if (e == ESP_OK) e = httpd_resp_send_chunk(req, NULL, 0);

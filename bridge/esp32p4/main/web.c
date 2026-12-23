@@ -94,7 +94,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     int owner = bridge_owner();
     const esp_app_desc_t *app = esp_app_get_description();  // version = git describe at build time
     snprintf(body, sizeof(body),
-             "{\"audio\":%s,\"version\":\"%s\",\"slot\":\"%s\",\"trial\":%s,\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"free_heap\":%u}",
+             "{\"audio\":%s,\"version\":\"%s\",\"slot\":\"%s\",\"trial\":%s,\"built\":\"%s %s\",\"uptime_s\":%lld,\"network\":\"%s\",\"ip\":\"%s\",\"helix\":%s,\"client\":\"%s\",\"reamp\":2,\"free_heap\":%u}",
              audio, app->version, ota_slot(), ota_on_trial() ? "true" : "false", app->date, app->time, (long long)(esp_timer_get_time() / 1000000), wifi_state(), wifi_ip(), usb_link_ready() ? "true" : "false",
              owner == OWNER_WS ? "web" : owner == OWNER_TCP ? "tcp" : "none", (unsigned)esp_get_free_heap_size());
     httpd_resp_set_type(req, "application/json");

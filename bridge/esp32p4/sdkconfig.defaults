@@ -21,3 +21,8 @@ CONFIG_LWIP_MAX_SOCKETS=16
 # Over-the-air updates: a new firmware boots on trial and must confirm itself (main/ota.c), or the
 # bootloader goes back to the previous one.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# Audio for /reamp is megabytes: the default TCP window (5.7 KB) held transfers to about 340 KB/s.
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=40320
+CONFIG_LWIP_TCP_WND_DEFAULT=40320
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=48
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
